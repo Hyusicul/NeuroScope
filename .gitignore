@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# NeuroScope local files
+.venv/
+__pycache__/
+.streamlit/secrets.toml
+serviceAccountKey.json
+firebase-adminsdk*.json
+.env
+data/
+results/
+models/
