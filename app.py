@@ -1,6 +1,11 @@
 
 import streamlit as st
 
+from firebase_service import (
+    require_login,
+    show_account
+)
+
 st.set_page_config(
     page_title="NeuroScope",
     page_icon="🧠",
@@ -207,6 +212,8 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+user = require_login()
+
 
 # ==========================================
 # 사이드바
@@ -242,9 +249,11 @@ with st.sidebar:
     st.divider()
 
     st.caption("SYSTEM")
-    st.markdown("NeuroScope v0.1.1")
+    st.markdown("NeuroScope v0.2.1")
     st.caption("Educational PACS")
 
+
+show_account(user)
 
 # ==========================================
 # 대시보드
