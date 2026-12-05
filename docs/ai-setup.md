@@ -50,12 +50,27 @@ result = analyze_mri("data/nifti/<case>/<T1>.nii.gz", out_dir="results/<case>")
   "volumes_ml": {"hippocampus_left": 4.287, "hippocampus_right": 4.587,
                  "ventricle_left": 10.522, "ventricle_right": 8.725, "...": "..."},
   "classification": {"available": false, "score": null},
+  "mta": {
+    "available": true,
+    "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>"},
+    "index": {"left":  {"hippocampus_ml": 4.287, "inf_ventricle_ml": 0.856, "ratio": 0.2},
+              "right": {"hippocampus_ml": 4.587, "inf_ventricle_ml": 0.509, "ratio": 0.111}},
+    "scale": {"0": "위축 없음", "1": "맥락막 틈새만 넓어짐", "...": "..."}
+  },
   "inference_time_sec": 66.5
 }
 ```
 - 실패 시: `{"status": "error", "message": "<원인>"}` (예외를 던지지 않음)
 - `volumes_ml` 키: hippocampus / ventricle / inf_ventricle / cortex / white_matter / thalamus / amygdala 각 `_left`·`_right`, 그리고 `all_labels_total`
 - 분할 영상은 1mm 등방성으로 출력되므로 원본 위에 겹칠 때는 affine 기준으로 리샘플링한다.
+
+### mta (특화 기능 A: MTA 시각 평가 보조)
+- `slice`: **입력 원본 영상 기준** MTA 평가용 관상면. 뷰어는 `axis` 축의 `slice_index`번 단면으로 이동하면 된다. 해마 몸통(좌우 해마 복셀의 앞뒤 좌표 중앙값)을 지나는 단면이다.
+- `index`: 좌우 `하측뇌실(측두각) / 해마` 부피 비율. **참고 지표일 뿐이고 정상/이상 기준값은 아직 없다** (공개 데이터 분포로 정할 예정).
+- `scale`: MTA 0~4점 기준 문장 (화면 표시용 요약, 논문 그림은 쓰지 않음).
+- 화면 순서 제안: 단면 이동 → 검토자가 좌우 점수 입력·저장 → 그 뒤에 `index` 공개. 점수 입력 전에 AI 수치를 보여주지 않는다.
+- 해마를 찾지 못하면 `{"available": false, "message": ...}` (분석 전체는 success 유지).
+- 웹 환경에도 `nibabel`, `numpy`가 필요하다 (`ai/mta.py`는 TensorFlow 없이 동작).
 
 ## 6. 확인된 실행 결과 (2026-12-05)
 | 항목 | 값 |
@@ -71,7 +86,7 @@ result = analyze_mri("data/nifti/<case>/<T1>.nii.gz", out_dir="results/<case>")
 ```bash
 python -m pytest tests
 ```
-TensorFlow 없이 부피 파싱·입력 검사·오류 반환을 확인한다.
+TensorFlow 없이 부피 파싱·입력 검사·오류 반환·MTA 단면 위치 계산을 확인한다. `pytest`, `nibabel`, `numpy`가 있는 환경에서 실행한다 (예: `synthseg` 환경).
 
 ## 데이터 관리
 - `data/`, `results/`, `models/`는 커밋하지 않는다.
