@@ -35,11 +35,22 @@ dcm2niix -z y -b y -d 9 -f "%s_%d" -o data/nifti/<case> data/raw/<case>
 ```
 `-d`는 하위 폴더 탐색 깊이 (기본 5). 깊은 폴더 구조의 DICOM은 9로 늘린다.
 
+웹에 등록된 시리즈는 `ai/dicom_converter.py`의 `convert_series()`가 변환한다.
+- 입력: 웹이 저장한 `data/dicom/<StudyInstanceUID>/<SeriesInstanceUID>/` 폴더 (시리즈 하나)
+- 출력: `<out_dir>/<SeriesInstanceUID>.nii.gz`와 촬영 정보 `.json`
+- 한 폴더에서 NIfTI가 여러 개 나오면(에코가 여러 개인 MP2RAGE 등) 오류로 처리한다.
+- dcm2niix 경로는 `DCM2NIIX` 환경 변수, 없으면 PATH에서 찾는다.
+
 ## 5. 실행
 ```python
 from ai.inference import analyze_mri
 result = analyze_mri("data/nifti/<case>/<T1>.nii.gz", out_dir="results/<case>")
+
+# 웹에 등록된 DICOM 시리즈 폴더를 바로 분석 (변환 → analyze_mri)
+from ai.inference import analyze_dicom
+result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<series_uid>")
 ```
+`analyze_dicom`의 반환은 `analyze_mri`와 같고, 성공 시 `nifti_path`(변환된 파일)가 추가된다. 변환 실패도 `{"status": "error", "message": ...}`로 반환한다.
 
 ### analyze_mri 반환 형식
 ```json
@@ -79,6 +90,7 @@ result = analyze_mri("data/nifti/<case>/<T1>.nii.gz", out_dir="results/<case>")
 | 장비 | Apple M4 CPU, 8 threads |
 | 소요 시간 | 약 60~67초 (모델 추론 약 45초) |
 | 결과 | 32개 라벨, 원본과 정합 육안 확인 |
+| 웹 연동 | 웹(`feature/pacs-web`)으로 등록한 같은 T1 시리즈 폴더에 `analyze_dicom` 실행 → 부피·MTA 단면(106) 모두 직접 변환한 결과와 동일, 전체 약 69초 |
 
 정답 마스크가 없는 데이터이므로 분할 정확도를 정량 검증한 것은 아니다.
 
@@ -86,7 +98,7 @@ result = analyze_mri("data/nifti/<case>/<T1>.nii.gz", out_dir="results/<case>")
 ```bash
 python -m pytest tests
 ```
-TensorFlow 없이 부피 파싱·입력 검사·오류 반환·MTA 단면 위치 계산을 확인한다. `pytest`, `nibabel`, `numpy`가 있는 환경에서 실행한다 (예: `synthseg` 환경).
+TensorFlow·dcm2niix 없이 부피 파싱·입력 검사·오류 반환·MTA 단면 위치 계산·DICOM 변환 처리를 확인한다. `pytest`, `nibabel`, `numpy`가 있는 환경에서 실행한다 (예: `synthseg` 환경).
 
 ## 데이터 관리
 - `data/`, `results/`, `models/`는 커밋하지 않는다.

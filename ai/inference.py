@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ai.dicom_converter import DicomConversionError, convert_series
 from ai.mta import MTA_SCALE, MTAError, find_mta_slice, mta_index
 from ai.segmentation import SynthSegError, run_synthseg
 
@@ -39,3 +40,18 @@ def analyze_mri(nifti_path: str | Path, out_dir: str | Path = "results") -> dict
         "mta": mta,
         "inference_time_sec": seg.inference_time_sec,
     }
+
+
+def analyze_dicom(dicom_dir: str | Path, out_dir: str | Path = "results") -> dict:
+    """웹에 등록된 DICOM 시리즈 폴더를 NIfTI로 바꾼 뒤 analyze_mri를 실행한다.
+
+    반환은 analyze_mri와 같고, 성공 시 변환한 파일 경로 "nifti_path"가 추가된다.
+    """
+    try:
+        nifti = convert_series(dicom_dir, Path(out_dir) / "nifti")
+    except DicomConversionError as e:
+        return {"status": "error", "message": str(e)}
+    result = analyze_mri(nifti, out_dir)
+    if result["status"] == "success":
+        result["nifti_path"] = str(nifti)
+    return result
