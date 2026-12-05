@@ -1,0 +1,10 @@
+# AI(SynthSeg) 전용 실행 환경 — 웹 환경(requirements.txt)과 분리해서 설치한다.
+# SynthSeg 공식 요구(Python 3.8 + TensorFlow 2.2)는 Apple Silicon에서 동작하지 않아
+# Python 3.11 + TensorFlow 2.15로 실행한다. SynthSeg 코드가 np.int를 쓰므로 numpy는 1.23.5 고정.
+tensorflow==2.15.1
+keras==2.15.0
+numpy==1.23.5
+scipy==1.11.4
+nibabel==5.2.1
+matplotlib==3.8.4
+h5py==3.16.0
