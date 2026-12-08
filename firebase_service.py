@@ -90,10 +90,8 @@ def verify_user(id_token):
 
     allowed_uids = st.secrets["firebase"]["allowed_uids"]
 
-    # 기존에 등록한 사용자
     manually_allowed = user["uid"] in allowed_uids
 
-    # 초대코드로 가입한 사용자
     registered_user = (
         user.get("neuroscope_access") is True
     )
@@ -101,7 +99,22 @@ def verify_user(id_token):
     if not manually_allowed and not registered_user:
         raise PermissionError("접근 권한이 없습니다.")
 
+    # 기존 가입자는 기본적으로 학생 권한
+    role = user.get("role", "student")
+
+    if role not in ("student", "instructor"):
+        raise PermissionError("유효하지 않은 사용자 역할입니다.")
+
+    user["role"] = role
+
     return user
+
+def require_role(user, *allowed_roles):
+
+    if user.get("role") not in allowed_roles:
+        raise PermissionError(
+            "해당 기능을 사용할 권한이 없습니다."
+        )
 
 
 # ==========================================
@@ -177,10 +190,13 @@ def register_user(
     # NeuroScope 접근 권한 부여
     try:
         auth.set_custom_user_claims(
-            user.uid,
-            {"neuroscope_access": True},
-            app=app
-        )
+    user.uid,
+    {
+        "neuroscope_access": True,
+        "role": "student"
+    },
+    app=app
+)
 
     except Exception:
         # 권한 부여 실패 시 생성한 계정 정리
@@ -244,6 +260,7 @@ def save_user(user):
             "uid": user["uid"],
             "name": user.get("name", ""),
             "email": user.get("email", ""),
+            "role": user.get("role", "student"),
             "last_login": firestore.SERVER_TIMESTAMP
         },
         merge=True
@@ -635,11 +652,19 @@ def show_account(user):
 
         name = user.get("name") or "NeuroScope 사용자"
 
-        st.markdown("**로그인된 사용자**")
+        role = user.get("role", "student")
 
+        role_name = {
+            "student": "학생",
+            "instructor": "교수자"
+        }.get(role, "알 수 없음")
+
+        st.markdown("**로그인된 사용자**")
         st.text(name)
 
         st.caption(user.get("email", ""))
+
+        st.markdown(f"**사용자 역할: {role_name}**")
 
         if st.button(
             "로그아웃",
@@ -647,5 +672,4 @@ def show_account(user):
         ):
 
             st.session_state.clear()
-
             st.rerun()

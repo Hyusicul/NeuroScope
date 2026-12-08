@@ -236,25 +236,29 @@ with st.sidebar:
     st.divider()
 
     st.caption("WORKSPACE")
+    role = user.get("role", "student")
+
+    menus = [
+        "대시보드",
+        "환자 관리",
+        "MRI 뷰어",
+        "AI 분석",
+        "검사 비교",
+        "검토 이력"
+    ]
+
+    if role == "instructor":
+        menus.insert(2, "영상 등록")
 
     menu = st.radio(
         "메뉴",
-        [
-            "대시보드",
-            "환자 관리",
-            "영상 등록",
-            "MRI 뷰어",
-            "AI 분석",
-            "검사 비교",
-            "검토 이력"
-        ],
+        menus,
         label_visibility="collapsed"
     )
 
     st.divider()
-
     st.caption("SYSTEM")
-    st.markdown("NeuroScope v0.4")
+    st.markdown("NeuroScope v0.5")
     st.caption("Educational PACS")
 
 

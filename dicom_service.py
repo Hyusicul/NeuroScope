@@ -12,12 +12,27 @@ import pydicom
 import streamlit as st
 from pydicom.uid import UID
 from firebase_admin import firestore
-from firebase_service import get_db
+from firebase_service import get_db, require_role
+from source_identity import resolve_source
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 250 * 1024 * 1024
 MAX_FILES = 1000
 
+def registered_sources(db):
+
+    sources = set()
+
+    for doc in db.collection("studies").stream():
+
+        data = doc.to_dict() or {}
+
+        source = data.get("source")
+
+        if isinstance(source, str) and source.strip():
+            sources.add(source)
+
+    return sources
 
 @st.cache_resource
 def storage_lock():
@@ -31,7 +46,13 @@ def read_uid(ds, field):
     return value
 
 
-def inspect_files(files, source):
+def inspect_files(files, source, known_sources=()):
+
+    source = resolve_source(
+        source,
+        known_sources
+    )
+
     if not files or len(files) > MAX_FILES:
         raise ValueError("한 번에 1~1,000개 파일을 선택하세요.")
     if sum(f.size for f in files) > MAX_BYTES:
@@ -106,6 +127,10 @@ def inspect_files(files, source):
 
 
 def save_series(patient, study, series, records, user):
+
+    # 교수자만 영상 저장 가능
+    require_role(user, "instructor")
+
     db = get_db()
     dest = ROOT / series["storage_path"]
     patient_ref = db.collection("patients").document(patient["patient_id"])
@@ -114,6 +139,19 @@ def save_series(patient, study, series, records, user):
 
     # Single Streamlit process: prevent concurrent uploads from overwriting files.
     with storage_lock():
+
+        # 저장 직전에 기존 출처 정보 재확인
+        current_source = resolve_source(
+            series["source"],
+            registered_sources(db)
+        )
+
+        if current_source != series["source"]:
+            raise ValueError(
+                "등록된 출처 정보가 변경되었습니다. "
+                "영상을 다시 확인하고 등록하세요."
+            )
+
         for ref, expected in (
             (study_ref, {"patient_id": study["patient_id"], "source": study["source"]}),
             (series_ref, {k: series[k] for k in ("study_uid", "patient_id", "source", "rows", "columns", "pixel_spacing_mm")}),
@@ -154,7 +192,16 @@ def save_series(patient, study, series, records, user):
 
 
 def show_upload(user):
-    """Call only after app.py's require_login() succeeds."""
+
+    """MRI 영상 등록 페이지"""
+
+    try:
+        require_role(user, "instructor")
+
+    except PermissionError as exc:
+        st.error(str(exc))
+        return
+
     st.caption("NEUROSCOPE / UPLOAD")
     st.title("영상 등록")
     st.write("공개 연구용 뇌 MRI DICOM 파일을 등록합니다.")
@@ -173,7 +220,16 @@ def show_upload(user):
         return
 
     try:
-        patient, study, series, records = inspect_files(files, source)
+
+        known_sources = registered_sources(
+            get_db()
+        )
+
+        patient, study, series, records = inspect_files(
+            files,
+            source,
+            known_sources
+        )
     except ValueError as exc:
         st.error(str(exc))
         return
