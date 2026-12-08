@@ -1,4 +1,4 @@
-
+import json
 from pathlib import Path
 import secrets
 
@@ -15,6 +15,7 @@ from firebase_admin import credentials, auth, firestore
 
 @st.cache_resource
 def initialize_firebase():
+
     key_path = (
         Path(__file__).resolve().parent
         / "serviceAccountKey.json"
@@ -22,20 +23,36 @@ def initialize_firebase():
 
     project_id = st.secrets["firebase"]["project_id"]
 
-    if not key_path.exists():
-        raise FileNotFoundError(
-            "Firebase 서비스 계정 키가 없습니다."
+    # 클라우드 배포 환경
+    if "firebase_admin" in st.secrets:
+
+        service_account = json.loads(
+            st.secrets["firebase_admin"]["service_account_json"]
         )
 
-    cred = credentials.Certificate(str(key_path))
+        cred = credentials.Certificate(service_account)
+
+    # 기존 로컬 개발 환경
+    elif key_path.exists():
+
+        cred = credentials.Certificate(str(key_path))
+
+    else:
+
+        raise FileNotFoundError(
+            "Firebase 서비스 계정 설정이 없습니다."
+        )
 
     if cred.project_id != project_id:
+
         raise ValueError("Firebase 프로젝트 ID 불일치")
 
     try:
+
         app = firebase_admin.get_app()
 
     except ValueError:
+
         app = firebase_admin.initialize_app(
             cred,
             {"projectId": project_id}
