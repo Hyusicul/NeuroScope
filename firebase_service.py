@@ -1,4 +1,5 @@
 import json
+import traceback
 from pathlib import Path
 import secrets
 
@@ -404,13 +405,43 @@ def show_login():
 
                         except Exception as e:
 
-                            st.error(
-                                "Firebase 연결에 실패했습니다."
-                            )
+                            st.error("Firebase 연결에 실패했습니다.")
 
                             st.caption(
                                 f"오류 유형: {type(e).__name__}"
                             )
+
+                            frames = traceback.extract_tb(
+                                e.__traceback__
+                            )
+
+                            for frame in frames:
+                                print(
+                                    f"{Path(frame.filename).name}:"
+                                    f"{frame.lineno} "
+                                    f"{frame.name}",
+                                    flush=True
+                                )
+
+                            required_settings = {
+                                "firebase": [
+                                    "project_id",
+                                    "api_key",
+                                    "allowed_uids",
+                                    "invite_code"
+                                ],
+                                "firebase_admin": [
+                                    "service_account_json"
+                                ]
+                            }
+
+                            for section, keys in required_settings.items():
+                                for key in keys:
+                                    if key not in st.secrets.get(section, {}):
+                                        print(
+                                            f"Missing setting: {section}.{key}",
+                                            flush=True
+                                        )
 
             # ==============================
             # 회원가입 탭
