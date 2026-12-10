@@ -24,13 +24,14 @@ from typing import Any
 
 import numpy as np
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 # 알고리즘별 설정값: (기본값, 최솟값, 최댓값, 자료형, 설명)
 PARAM_SPECS: dict[str, dict[str, tuple]] = {
     "clahe": {
-        "clip_limit": (2.0, 0.5, 10.0, float, "대비 제한값 (클수록 대비가 세지고 잡음도 커짐)"),
-        "tile_grid": (8, 2, 16, int, "영상을 나누는 타일 수 (가로·세로 같음)"),
+        # 기본값: 샘플 T1 실험에서 해마–측두각 CNR이 원본보다 오른 유일한 조합 (scripts/compare_algorithms.py)
+        "clip_limit": (1.0, 0.5, 10.0, float, "대비 제한값 (클수록 대비가 세지고 잡음도 커짐)"),
+        "tile_grid": (4, 2, 16, int, "영상을 나누는 타일 수 (가로·세로 같음)"),
     },
     "bilateral": {
         "diameter": (7, 3, 15, int, "필터 지름 (픽셀)"),
