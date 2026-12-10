@@ -404,11 +404,9 @@ def show_login():
 
                             st.rerun()
 
-                        except PermissionError:
+                        except PermissionError as exc:
 
-                            st.error(
-                                "NeuroScope 접근 권한이 없습니다."
-                            )
+                            st.error(str(exc))
 
                         except ValueError:
 
