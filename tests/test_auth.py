@@ -5,74 +5,84 @@ import firebase_service
 from firebase_service import require_role
 
 
-def test_instructor_permission():
+@pytest.mark.parametrize(
+    "role",
+    ["registrar", "reviewer", "manager"]
+)
+def test_valid_role(role):
 
     user = {
-        "uid": "test_instructor",
-        "role": "instructor"
+        "uid": "test_user",
+        "role": role
     }
 
-    require_role(user, "instructor")
-
-
-def test_student_permission_denied():
-
-    user = {
-        "uid": "test_student",
-        "role": "student"
-    }
-
-    with pytest.raises(PermissionError):
-
-        require_role(user, "instructor")
-
-
-def test_student_read_permission():
-
-    user = {
-        "uid": "test_student",
-        "role": "student"
-    }
-
-    require_role(
-        user,
-        "student",
-        "instructor"
-    )
-
-
-def test_missing_role_denied():
-
-    user = {
-        "uid": "unknown_user"
-    }
-
-    with pytest.raises(PermissionError):
-
-        require_role(user, "instructor")
+    require_role(user, role)
 
 
 @pytest.mark.parametrize(
-    "claims, expected_role",
-    [
-        (
-            {"neuroscope_access": True},
-            "student"
-        ),
-        (
-            {
-                "neuroscope_access": True,
-                "role": "instructor"
-            },
-            "instructor"
-        )
-    ]
+    "role",
+    ["reviewer", "manager"]
 )
-def test_verify_user_role(
-    monkeypatch,
-    claims,
-    expected_role
-):
+def test_registration_permission_denied(role):
+
+    user = {
+        "uid": "test_user",
+        "role": role
+    }
+
+    with pytest.raises(PermissionError):
+
+        require_role(user, "registrar")
+
+
+def test_manager_permission():
+
+    user = {
+        "uid": "test_manager",
+        "role": "manager"
+    }
+
+    require_role(user, "manager")
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["registrar", "reviewer"]
+)
+def test_manager_permission_denied(role):
+
+    user = {
+        "uid": "test_user",
+        "role": role
+    }
+
+    with pytest.raises(PermissionError):
+
+        require_role(user, "manager")
+
+
+@pytest.mark.parametrize(
+    "role",
+    [None, "unknown", "student", "instructor"]
+)
+def test_invalid_role_denied(role):
+
+    user = {
+        "uid": "test_user",
+        "role": role
+    }
+
+    with pytest.raises(PermissionError):
+
+        require_role(
+            user,
+            "registrar",
+            "reviewer",
+            "manager"
+        )
+
+
+def mock_firebase(monkeypatch, claims):
 
     monkeypatch.setattr(
         firebase_service,
@@ -99,8 +109,61 @@ def test_verify_user_role(
         }
     )
 
+
+@pytest.mark.parametrize(
+    "role",
+    ["registrar", "reviewer", "manager"]
+)
+def test_verify_user_role(monkeypatch, role):
+
+    mock_firebase(
+        monkeypatch,
+        {
+            "neuroscope_access": True,
+            "role": role
+        }
+    )
+
     user = firebase_service.verify_user(
         "fake_token"
     )
 
-    assert user["role"] == expected_role
+    assert user["role"] == role
+
+
+@pytest.mark.parametrize(
+    "role",
+    [None, "student", "instructor", "unknown"]
+)
+def test_verify_invalid_role(monkeypatch, role):
+
+    mock_firebase(
+        monkeypatch,
+        {
+            "neuroscope_access": True,
+            "role": role
+        }
+    )
+
+    with pytest.raises(PermissionError):
+
+        firebase_service.verify_user(
+            "fake_token"
+        )
+
+
+def test_unauthorized_user(monkeypatch):
+
+    mock_firebase(
+        monkeypatch,
+        {
+            "neuroscope_access": False,
+            "role": "manager"
+        }
+    )
+
+    with pytest.raises(PermissionError):
+
+        firebase_service.verify_user(
+            "fake_token"
+        )

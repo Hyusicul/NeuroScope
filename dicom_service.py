@@ -129,7 +129,7 @@ def inspect_files(files, source, known_sources=()):
 def save_series(patient, study, series, records, user):
 
     # 교수자만 영상 저장 가능
-    require_role(user, "instructor")
+    require_role(user, "registrar")
 
     db = get_db()
     dest = ROOT / series["storage_path"]

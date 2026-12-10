@@ -62,11 +62,15 @@ def test_legacy_source_preserved():
     assert result == original
 
 
-def test_student_cannot_save_series():
+@pytest.mark.parametrize(
+    "role",
+    ["reviewer", "manager"]
+)
+def test_non_registrar_cannot_save_series(role):
 
     user = {
-        "uid": "test_student",
-        "role": "student"
+        "uid": "test_user",
+        "role": role
     }
 
     with pytest.raises(PermissionError):
