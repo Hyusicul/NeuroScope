@@ -13,6 +13,8 @@ STATUS_LABELS = {
 RULES = {
     'qc': ('received', 'qc_complete', 'registrar', False),
     'rescan': ('qc_complete', 'received', 'registrar', False),
+    'rescan_assigned': ('assigned', 'received', 'reviewer', True),
+    'rescan_reading': ('reading', 'received', 'reviewer', True),
     'assign': ('qc_complete', 'assigned', 'manager', False),
     'start': ('assigned', 'reading', 'reviewer', True),
     'submit': ('reading', 'submitted', 'reviewer', True),
@@ -22,10 +24,13 @@ RULES = {
 }
 ACTION_LABELS = {
     'qc': '점검 완료', 'rescan': '재촬영 요청', 'assign': '판독의 배정',
+    'rescan_assigned': '재촬영 요청', 'rescan_reading': '재촬영 요청',
+    'series_added': '영상 추가 및 재점검',
     'start': '판독 시작', 'submit': '판독 제출', 'complete': '최종 확정',
     'return': '보완 요청', 'unlock': '잠금 해제',
 }
-REASON_REQUIRED = {'rescan', 'return', 'unlock'}
+RESCAN_ACTIONS = {'rescan', 'rescan_assigned', 'rescan_reading'}
+REASON_REQUIRED = RESCAN_ACTIONS | {'return', 'unlock'}
 
 
 class WorkflowError(ValueError):
@@ -44,7 +49,7 @@ def available_actions(study, user):
     return [a for a, (source, _, role, assigned) in RULES.items()
             if w['status'] == source and user.get('role') == role
             and (not assigned or w['assignee_uid'] == user['uid'])
-            and (a != 'submit' or w['lock_owner'] == user['uid'])]
+            and (a not in {'submit', 'rescan_reading'} or w['lock_owner'] == user['uid'])]
 
 
 def transition(study, user, action, expected_revision, *, assignee_uid=None,
@@ -65,7 +70,7 @@ def transition(study, user, action, expected_revision, *, assignee_uid=None,
         raise PermissionError('배정된 판독의만 수행할 수 있습니다.')
     if action == 'start' and w['lock_owner'] is not None:
         raise WorkflowError('이미 판독 잠금이 설정되어 있습니다.')
-    if action == 'submit' and w['lock_owner'] != uid:
+    if action in {'submit', 'rescan_reading'} and w['lock_owner'] != uid:
         raise PermissionError('판독 잠금 소유자만 제출할 수 있습니다.')
     reason = str(reason or '').strip()
     report = str(report or '').strip()
@@ -83,17 +88,49 @@ def transition(study, user, action, expected_revision, *, assignee_uid=None,
         if not report:
             raise WorkflowError('판독 요약을 입력하세요.')
         w['report'] = {'text': report, 'author_uid': uid}
-    if action in {'submit', 'unlock', 'return', 'complete', 'rescan'}:
+    if action in ({'submit', 'unlock', 'return', 'complete'} | RESCAN_ACTIONS):
         w['lock_owner'] = None
-    if action == 'rescan':
+    if action in RESCAN_ACTIONS:
         w['assignee_uid'] = None
+        w['report'] = None
     w['status'] = target
     w['revision'] += 1
     event = {'action': action, 'previous_status': source, 'new_status': target,
              'revision': w['revision'], 'actor_uid': uid, 'actor_role': role,
-             'assignee_uid': w['assignee_uid'], 'reason': reason}
+             'assignee_uid': w['assignee_uid'], 'reason': reason,
+             'actor_email': user.get('email') or ''}
     if action in {'submit', 'complete', 'return'}:
         event['report'] = deepcopy(w['report'])
+    return w, event
+
+
+def ai_visible(study, user):
+    """AI-derived outputs are available only after a human submits a report."""
+    w = workflow_of(study)
+    if not user.get('uid') or w['status'] not in ('submitted', 'completed') or not w.get('report'):
+        return False
+    return user.get('role') == 'manager' or (
+        user.get('role') == 'reviewer' and w['assignee_uid'] == user['uid'])
+
+
+def series_addition(study, user):
+    """Return workflow and optional audit event for a genuine new image upload."""
+    if user.get('role') != 'registrar' or not user.get('uid'):
+        raise PermissionError('등록 담당자만 영상을 추가할 수 있습니다.')
+    w = deepcopy(workflow_of(study))
+    status = w['status']
+    if status == 'received':
+        return w, None
+    if status == 'completed':
+        raise WorkflowError('판독 완료 검사에는 영상을 추가할 수 없습니다. 새 검사로 등록하세요.')
+    if status not in ('qc_complete', 'assigned'):
+        raise WorkflowError('현재 검사에는 영상을 추가할 수 없습니다. 관리자에게 문의하세요.')
+    w.update(status='received', assignee_uid=None, lock_owner=None, report=None,
+             revision=w['revision'] + 1)
+    event = {'action': 'series_added', 'previous_status': status, 'new_status': 'received',
+             'revision': w['revision'], 'actor_uid': user['uid'], 'actor_role': user['role'],
+             'actor_email': user.get('email') or '', 'assignee_uid': None,
+             'reason': '새 영상 추가: 재점검 필요'}
     return w, event
 
 
@@ -108,7 +145,7 @@ def _check_reviewer(uid):
     except auth.UserNotFoundError as exc:
         raise WorkflowError('존재하지 않는 판독의입니다.') from exc
     claims = account.custom_claims or {}
-    allowed = uid in st.secrets['firebase']['allowed_uids'] or claims.get('neuroscope_access') is True
+    allowed = uid in st.secrets['firebase'].get('allowed_uids', []) or claims.get('neuroscope_access') is True
     if account.disabled or not allowed or claims.get('role') != 'reviewer':
         raise WorkflowError('유효한 판독의 계정만 배정할 수 있습니다.')
 
@@ -139,4 +176,6 @@ def apply_transition(study_uid, user, action, expected_revision, **kwargs):
         tx.create(event_ref, event)
         return w['status']
 
-    return commit(transaction)
+    from dicom_service import storage_lock
+    with storage_lock():
+        return commit(transaction)

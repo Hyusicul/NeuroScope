@@ -86,7 +86,7 @@ def show_workflow(user):
                 st.dataframe([{'순서': e.get('revision'), '동작': ACTION_LABELS.get(e.get('action'), e.get('action')),
                                '이전': STATUS_LABELS.get(e.get('previous_status')),
                                '이후': STATUS_LABELS.get(e.get('new_status')),
-                               '역할': e.get('actor_role'), '작성자 UID': e.get('actor_uid'), '사유': e.get('reason'),
+                               '역할': e.get('actor_role'), '작성자': e.get('actor_email') or e.get('actor_uid'), '사유': e.get('reason'),
                                '시각': str(e.get('created_at', ''))} for e in events], hide_index=True, width='stretch')
                 for event in events:
                     if event.get('action') == 'submit' and event.get('report'):
