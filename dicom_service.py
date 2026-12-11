@@ -127,9 +127,8 @@ def inspect_files(files, source, known_sources=()):
 
 
 def save_series(patient, study, series, records, user):
-
-    # 등록 담당자만 영상 저장 가능
     require_role(user, "registrar")
+    from workflow_service import series_addition, workflow_of, WorkflowError
 
     db = get_db()
     dest = ROOT / series["storage_path"]
@@ -137,58 +136,90 @@ def save_series(patient, study, series, records, user):
     study_ref = db.collection("studies").document(study["study_uid"])
     series_ref = db.collection("series").document(series["series_uid"])
 
-    # Single Streamlit process: prevent concurrent uploads from overwriting files.
-    with storage_lock():
-
-        # 저장 직전에 기존 출처 정보 재확인
-        current_source = resolve_source(
-            series["source"],
-            registered_sources(db)
-        )
-
-        if current_source != series["source"]:
-            raise ValueError(
-                "등록된 출처 정보가 변경되었습니다. "
-                "영상을 다시 확인하고 등록하세요."
-            )
-
-        for ref, expected in (
-            (study_ref, {"patient_id": study["patient_id"], "source": study["source"]}),
-            (series_ref, {k: series[k] for k in ("study_uid", "patient_id", "source", "rows", "columns", "pixel_spacing_mm")}),
+    def validate(study_snap, series_snap):
+        for snap, expected in (
+            (study_snap, {"patient_id": study["patient_id"], "source": study["source"]}),
+            (series_snap, {k: series[k] for k in ("study_uid", "patient_id", "source", "rows", "columns", "pixel_spacing_mm")}),
         ):
-            existing = ref.get()
-            if existing.exists:
-                data = existing.to_dict()
-                if any(data.get(k) != v for k, v in expected.items()):
-                    raise ValueError("기존 UID의 검사 정보와 일치하지 않습니다.")
+            if snap.exists and any((snap.to_dict() or {}).get(k) != v for k, v in expected.items()):
+                raise ValueError("기존 UID의 검사 정보와 일치하지 않습니다.")
 
-        dest.mkdir(parents=True, exist_ok=True)
+    # Same lock as apply_transition: one writable Streamlit process on one VM.
+    with storage_lock():
+        if resolve_source(series["source"], registered_sources(db)) != series["source"]:
+            raise ValueError("등록된 출처 정보가 변경되었습니다. 영상을 다시 확인하고 등록하세요.")
+        initial_study = study_ref.get()
+        initial_series = series_ref.get()
+        validate(initial_study, initial_series)
+        initial_data = initial_study.to_dict() or {} if initial_study.exists else {}
+        initial_revision = workflow_of(initial_data)['revision']
+        new_files = []
         for uid, raw in records.items():
             path = dest / f"{uid}.dcm"
-            if path.exists() and path.read_bytes() != raw:
-                raise ValueError("동일한 SOP UID의 기존 영상과 내용이 다릅니다.")
-
-        added = 0
-        for uid, raw in records.items():
-            path = dest / f"{uid}.dcm"
-            if not path.exists():
+            if path.exists():
+                if path.read_bytes() != raw:
+                    raise ValueError("동일한 SOP UID의 기존 영상과 내용이 다릅니다.")
+            else:
+                new_files.append((path, raw))
+        existing_count = sum(1 for p in dest.glob("*.dcm") if p.is_file())
+        count = existing_count + len(new_files)
+        old_count = (initial_series.to_dict() or {}).get('file_count') if initial_series.exists else None
+        # Exact duplicate in a registered series is a no-op, even after completion.
+        if initial_study.exists and initial_series.exists and not new_files and old_count == count:
+            return 0, count
+        series_addition(initial_data, user)  # deny before touching disk
+        created = []
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+            for path, raw in new_files:
                 tmp = dest / f".{uuid.uuid4().hex}.tmp"
                 try:
                     tmp.write_bytes(raw)
                     os.replace(tmp, path)
+                    created.append(path)
                 finally:
                     tmp.unlink(missing_ok=True)
-                added += 1
+        except Exception:
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise
 
-        count = sum(1 for p in dest.glob("*.dcm") if p.is_file())
-        audit = {"updated_at": firestore.SERVER_TIMESTAMP, "updated_by": user["uid"]}
-        batch = db.batch()
-        batch.set(patient_ref, {**patient, **audit}, merge=True)
-        batch.set(study_ref, {**study, **audit}, merge=True)
-        batch.set(series_ref, {**series, "file_count": count, **audit}, merge=True)
-        batch.commit()
+        @firestore.transactional
+        def commit(tx):
+            # Transaction callbacks only touch Firestore, not local files.
+            current_study = study_ref.get(transaction=tx)
+            current_series = series_ref.get(transaction=tx)
+            validate(current_study, current_series)
+            data = (current_study.to_dict() or {}) if current_study.exists else {}
+            if workflow_of(data)['revision'] != initial_revision:
+                raise WorkflowError('검사 상태가 변경되었습니다. 다시 조회한 후 등록하세요.')
+            w, event = series_addition(data, user)
+            audit = {"updated_at": firestore.SERVER_TIMESTAMP, "updated_by": user["uid"]}
+            study_payload = {**study, **audit}
+            if event:
+                w['updated_at'] = firestore.SERVER_TIMESTAMP
+                study_payload['workflow'] = w
+                event.update(study_uid=study['study_uid'], series_uid=series['series_uid'],
+                             created_at=firestore.SERVER_TIMESTAMP)
+                event_ref = db.collection('history').document(f"{study['study_uid']}_{w['revision']}")
+                tx.create(event_ref, event)
+            tx.set(patient_ref, {**patient, **audit}, merge=True)
+            tx.set(study_ref, study_payload, merge=True)
+            tx.set(series_ref, {**series, 'file_count': count, **audit}, merge=True)
 
-    return added, count
+        try:
+            commit(db.transaction())
+        except (ValueError, PermissionError):
+            # A known precondition failure did not commit this transaction.
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise
+        except Exception:
+            # An unknown network failure can have an ambiguous commit outcome.
+            # Preserve original and new files; retry/reconcile before continuing.
+            logging.getLogger(__name__).exception('Registration transaction outcome uncertain; reconcile files and Firestore')
+            raise
+        return len(new_files), count
 
 
 def show_upload(user):

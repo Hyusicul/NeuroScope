@@ -113,7 +113,7 @@ def verify_user(id_token):
         check_revoked=True
     )
 
-    allowed_uids = st.secrets["firebase"]["allowed_uids"]
+    allowed_uids = st.secrets["firebase"].get("allowed_uids", [])
 
     manually_allowed = user["uid"] in allowed_uids
 
