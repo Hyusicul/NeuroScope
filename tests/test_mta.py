@@ -104,3 +104,25 @@ def test_mta_cutoff_and_assessment():
     assert r["cutoff"] == 2 and r["above_cutoff"] is True and r["asymmetry"] == 1
     assert mta_assessment(normal, atrophy, age=80)["above_cutoff"] is False
     assert mta_assessment(normal, normal)["above_cutoff"] is None
+
+
+def test_slice_on_oblique_reference_passes_through_hippocampus(tmp_path):
+    """원본이 R축 기준 20도 기울어져 있어도 고른 단면이 해마 중심을 지나고, 기운 각도를 알려 준다."""
+    seg = _seg_with_hippocampus(tmp_path)      # 해마 중심 실제 좌표 ≈ (18, 25, 16)
+    t = np.radians(20)
+    aff = np.eye(4)
+    aff[1:3, 1:3] = [[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]
+    aff[:3, 3] = [0, -10, -10]
+    ref = _save(tmp_path / "oblique.nii.gz", np.zeros((40, 60, 60), np.float32), aff)
+    out = find_mta_slice(seg, reference_path=ref)
+    assert out["axis"] == 1
+    # 해마 중심을 원본 복셀로 바꾼 j와 같은 단면
+    target_world = np.array([18.0, 25.0, 16.0])
+    j = nib.affines.apply_affine(np.linalg.inv(aff), target_world)[1]
+    assert out["slice_index"] == int(np.rint(j))
+    assert out["tilt_deg"] == pytest.approx(20, abs=0.1) and out["oblique"] is True
+
+
+def test_straight_reference_not_flagged_oblique(tmp_path):
+    out = find_mta_slice(_seg_with_hippocampus(tmp_path))
+    assert out["tilt_deg"] == 0 and out["oblique"] is False

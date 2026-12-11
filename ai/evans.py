@@ -21,6 +21,9 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
+from .mta import OBLIQUE_WARN_DEG
+from .nifti_check import axis_tilt_deg
+
 LATERAL_VENTRICLE = (4, 43)
 THALAMUS = (10, 49)
 EVANS_CUTOFF = 0.3
@@ -123,12 +126,16 @@ def evans_index(seg_path: str | Path, reference_path: str | Path | None = None) 
     ratio = horn_mm / skull_mm
 
     def world(r, a, s):
-        return [round(float(v), 1) for v in nib.affines.apply_affine(img.affine, [r, a, s])]
+        return [round(float(v), 2) for v in nib.affines.apply_affine(img.affine, [r, a, s])]
 
     s = best["s"]
+    # 폭은 바깥 복셀의 바깥 모서리끼리 잰 값(복셀 수 × 간격)이므로, 측정선도 복셀 중심이 아니라
+    # 양 끝 복셀의 바깥 모서리(±0.5칸)에 놓아 선 길이 = 측정값이 되게 한다 (PR #9 리뷰 4-2)
     lines = {
-        "frontal_horn": [world(best["horn"][2], best["horn"][1], s), world(best["horn"][3], best["horn"][1], s)],
-        "inner_skull": [world(best["skull"][2], best["skull"][1], s), world(best["skull"][3], best["skull"][1], s)],
+        "frontal_horn": [world(best["horn"][2] - 0.5, best["horn"][1], s),
+                         world(best["horn"][3] + 0.5, best["horn"][1], s)],
+        "inner_skull": [world(best["skull"][2] - 0.5, best["skull"][1], s),
+                        world(best["skull"][3] + 0.5, best["skull"][1], s)],
     }
     return {
         "evans_index": round(ratio, 3),
@@ -136,21 +143,26 @@ def evans_index(seg_path: str | Path, reference_path: str | Path | None = None) 
         "inner_skull_mm": round(skull_mm, 1),
         "cutoff": EVANS_CUTOFF,
         "above_cutoff": ratio > EVANS_CUTOFF,
-        "slice": _slice_in(reference_path or seg_path, img.affine, s),
+        "slice": _slice_in(reference_path or seg_path,
+                           np.mean(lines["frontal_horn"], axis=0)),
         "lines": lines,
         "method": "SynthSeg 자동 측정 (두개 폭은 분할된 머리 안 구조 폭으로 근사)",
     }
 
 
-def _slice_in(ref_path: str | Path, canon_affine: np.ndarray, s: int) -> dict:
-    """정규화 격자의 축상면 번호 s를 기준 영상의 (축, 번호)로 바꾼다."""
+def _slice_in(ref_path: str | Path, world_point) -> dict:
+    """측정 지점(전각 측정선 가운데, RAS mm)을 지나는 기준 영상의 축상면 (축, 번호).
+
+    실제 좌표 한 점을 원본 affine 역행렬로 바꾸므로 비스듬한 영상에서도 측정 지점을 지나는
+    단면을 고른다. 단면이 진짜 축상면에서 기운 각도는 tilt_deg로 알려 준다.
+    """
     ref = nib.load(str(ref_path))
     axcodes = nib.aff2axcodes(ref.affine)
     axis = next((i for i, c in enumerate(axcodes) if c in ("S", "I")), None)
     if axis is None:
         raise EvansError(f"기준 영상에서 위아래 방향 축을 찾지 못했습니다: {axcodes}")
-    z_mm = nib.affines.apply_affine(canon_affine, [0, 0, s])[2]
-    probe = nib.affines.apply_affine(np.linalg.inv(ref.affine), [0, 0, z_mm])
-    # 위아래 좌표만 맞추면 되므로 위아래 축 성분만 쓴다 (기울어진 영상은 근사)
-    index = int(np.clip(np.rint(probe[axis]), 0, ref.shape[axis] - 1))
-    return {"axis": axis, "slice_index": index, "world_si_mm": round(float(z_mm), 1), "reference": str(ref_path)}
+    vox = nib.affines.apply_affine(np.linalg.inv(ref.affine), np.asarray(world_point, float))
+    index = int(np.clip(np.rint(vox[axis]), 0, ref.shape[axis] - 1))
+    tilt = axis_tilt_deg(ref.affine, axis, 2)
+    return {"axis": axis, "slice_index": index, "world_si_mm": round(float(world_point[2]), 1),
+            "reference": str(ref_path), "tilt_deg": round(tilt, 1), "oblique": tilt > OBLIQUE_WARN_DEG}
