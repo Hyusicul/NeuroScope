@@ -8,23 +8,34 @@ from firebase_admin import credentials, auth
 
 ROOT = Path(__file__).resolve().parent
 
+VALID_ROLES = (
+    "registrar",
+    "reviewer",
+    "manager"
+)
+
 
 def main():
 
     parser = argparse.ArgumentParser()
 
-    parser.add_argument("uid")
+    parser.add_argument(
+        "identifier",
+        help="Firebase UID 또는 이메일"
+    )
 
     parser.add_argument(
         "role",
-        choices=["student", "instructor"]
+        choices=VALID_ROLES
     )
 
     args = parser.parse_args()
 
     key_path = ROOT / "serviceAccountKey.json"
 
-    secrets_path = ROOT / ".streamlit" / "secrets.toml"
+    secrets_path = (
+        ROOT / ".streamlit" / "secrets.toml"
+    )
 
     with secrets_path.open("rb") as f:
         config = tomllib.load(f)
@@ -41,30 +52,43 @@ def main():
         {"projectId": project_id}
     )
 
-    user = auth.get_user(args.uid, app=app)
+    if "@" in args.identifier:
 
-    # 기존 권한 정보 유지
+        user = auth.get_user_by_email(
+            args.identifier,
+            app=app
+        )
+
+    else:
+
+        user = auth.get_user(
+            args.identifier,
+            app=app
+        )
+
     claims = dict(user.custom_claims or {})
 
     claims["neuroscope_access"] = True
+
     claims["role"] = args.role
 
     auth.set_custom_user_claims(
-        args.uid,
+        user.uid,
         claims,
         app=app
     )
 
-    # 기존 로그인 세션 갱신 유도
     auth.revoke_refresh_tokens(
-        args.uid,
+        user.uid,
         app=app
     )
 
+    print("=" * 40)
     print("사용자 권한 변경 완료")
-    print(f"UID: {args.uid}")
+    print(f"UID: {user.uid}")
     print(f"이메일: {user.email}")
     print(f"역할: {args.role}")
+    print("=" * 40)
 
 
 if __name__ == "__main__":

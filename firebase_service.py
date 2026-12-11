@@ -9,6 +9,13 @@ import firebase_admin
 
 from firebase_admin import credentials, auth, firestore
 
+VALID_ROLES = ("registrar", "reviewer", "manager")
+
+ROLE_NAMES = {
+    "registrar": "등록 담당자",
+    "reviewer": "판독의",
+    "manager": "판독 관리자"
+}
 
 # ==========================================
 # Firebase 초기화
@@ -117,11 +124,12 @@ def verify_user(id_token):
     if not manually_allowed and not registered_user:
         raise PermissionError("접근 권한이 없습니다.")
 
-    # 기존 가입자는 기본적으로 학생 권한
-    role = user.get("role", "student")
+    role = user.get("role")
 
-    if role not in ("student", "instructor"):
-        raise PermissionError("유효하지 않은 사용자 역할입니다.")
+    if role not in VALID_ROLES:
+        raise PermissionError(
+            "사용자 역할이 설정되지 않았습니다."
+        )
 
     user["role"] = role
 
@@ -129,7 +137,14 @@ def verify_user(id_token):
 
 def require_role(user, *allowed_roles):
 
-    if user.get("role") not in allowed_roles:
+    role = user.get("role")
+
+    if role not in VALID_ROLES:
+        raise PermissionError(
+            "유효하지 않은 사용자 역할입니다."
+        )
+
+    if role not in allowed_roles:
         raise PermissionError(
             "해당 기능을 사용할 권한이 없습니다."
         )
@@ -211,7 +226,7 @@ def register_user(
     user.uid,
     {
         "neuroscope_access": True,
-        "role": "student"
+        "role": "reviewer"
     },
     app=app
 )
@@ -278,12 +293,11 @@ def save_user(user):
             "uid": user["uid"],
             "name": user.get("name", ""),
             "email": user.get("email", ""),
-            "role": user.get("role", "student"),
+            "role": user["role"],
             "last_login": firestore.SERVER_TIMESTAMP
         },
         merge=True
     )
-
 
 # ==========================================
 # 로그인 화면
@@ -390,11 +404,9 @@ def show_login():
 
                             st.rerun()
 
-                        except PermissionError:
+                        except PermissionError as exc:
 
-                            st.error(
-                                "NeuroScope 접근 권한이 없습니다."
-                            )
+                            st.error(str(exc))
 
                         except ValueError:
 
@@ -700,14 +712,15 @@ def show_account(user):
 
         name = user.get("name") or "NeuroScope 사용자"
 
-        role = user.get("role", "student")
+        role = user.get("role")
 
-        role_name = {
-            "student": "학생",
-            "instructor": "교수자"
-        }.get(role, "알 수 없음")
+        role_name = ROLE_NAMES.get(
+            role,
+            "권한 미설정"
+        )
 
         st.markdown("**로그인된 사용자**")
+
         st.text(name)
 
         st.caption(user.get("email", ""))
@@ -716,8 +729,9 @@ def show_account(user):
 
         if st.button(
             "로그아웃",
-            use_container_width=True
+            width="stretch"
         ):
 
             st.session_state.clear()
+
             st.rerun()

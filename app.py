@@ -236,19 +236,45 @@ with st.sidebar:
     st.divider()
 
     st.caption("WORKSPACE")
-    role = user.get("role", "student")
 
-    menus = [
-        "대시보드",
-        "환자 관리",
-        "MRI 뷰어",
-        "AI 분석",
-        "검사 비교",
-        "검토 이력"
-    ]
+    role = user["role"]
 
-    if role == "instructor":
-        menus.insert(2, "영상 등록")
+    if role == "registrar":
+
+        menus = [
+            "대시보드",
+            "환자 관리",
+            "영상 등록",
+            "MRI 뷰어"
+        ]
+
+    elif role == "reviewer":
+
+        menus = [
+            "대시보드",
+            "환자 관리",
+            "MRI 뷰어",
+            "AI 분석",
+            "검사 비교",
+            "검토 이력"
+        ]
+
+    elif role == "manager":
+
+        menus = [
+            "대시보드",
+            "환자 관리",
+            "MRI 뷰어",
+            "AI 분석",
+            "검사 비교",
+            "검토 이력"
+        ]
+
+    else:
+
+        st.error("사용자 역할이 올바르지 않습니다.")
+
+        st.stop()
 
     menu = st.radio(
         "메뉴",
@@ -257,8 +283,11 @@ with st.sidebar:
     )
 
     st.divider()
+
     st.caption("SYSTEM")
-    st.markdown("NeuroScope v0.5")
+
+    st.markdown("NeuroScope v0.6")
+
     st.caption("Educational PACS")
 
 

@@ -62,11 +62,15 @@ def test_legacy_source_preserved():
     assert result == original
 
 
-def test_student_cannot_save_series():
+@pytest.mark.parametrize(
+    "role",
+    ["reviewer", "manager"]
+)
+def test_non_registrar_cannot_save_series(role):
 
     user = {
-        "uid": "test_student",
-        "role": "student"
+        "uid": "test_user",
+        "role": role
     }
 
     with pytest.raises(PermissionError):
@@ -144,3 +148,53 @@ def test_same_patient_different_series(monkeypatch):
     assert study_a["study_uid"] == study_b["study_uid"]
 
     assert series_a["series_uid"] != series_b["series_uid"]
+
+
+@pytest.mark.parametrize(
+    "role, allowed",
+    [
+        ("registrar", True),
+        ("reviewer", False),
+        ("manager", False)
+    ]
+)
+def test_upload_page_permission(
+    monkeypatch,
+    role,
+    allowed
+):
+    import dicom_service
+
+    titles = []
+    errors = []
+
+    fake_st = SimpleNamespace(
+        caption=lambda *a, **k: None,
+        title=lambda value: titles.append(value),
+        write=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        text_input=lambda *a, **k: "",
+        checkbox=lambda *a, **k: False,
+        file_uploader=lambda *a, **k: [],
+        error=lambda value: errors.append(value)
+    )
+
+    monkeypatch.setattr(
+        dicom_service,
+        "st",
+        fake_st
+    )
+
+    user = {
+        "uid": "test_user",
+        "role": role
+    }
+
+    dicom_service.show_upload(user)
+
+    if allowed:
+        assert "영상 등록" in titles
+        assert not errors
+    else:
+        assert not titles
+        assert errors
