@@ -28,12 +28,36 @@ export SYNTHSEG_DIR=~/tools/SynthSeg
 export SYNTHSEG_PYTHON=$(conda run -n synthseg which python)
 ```
 
+### Windows (PowerShell)
+> 아래는 설치 방법 정리이고, **Windows에서 SynthSeg 추론까지 실행해 본 것은 아니다** (자동 테스트는 Windows에서 통과 확인, PR #3 리뷰).
+```powershell
+git clone --depth 1 https://github.com/BBillot/SynthSeg.git C:\tools\SynthSeg
+conda create -n synthseg python=3.11
+conda activate synthseg
+pip install -r requirements-ai.txt        # TensorFlow 2.15는 Windows에서 CPU 전용
+
+# 현재 창에서만
+$env:SYNTHSEG_DIR = "C:\tools\SynthSeg"
+$env:SYNTHSEG_PYTHON = (conda run -n synthseg python -c "import sys; print(sys.executable)")
+# 계속 쓰려면 (새 창부터 적용)
+setx SYNTHSEG_DIR "C:\tools\SynthSeg"
+setx SYNTHSEG_PYTHON "<위에서 출력된 python.exe 경로>"
+```
+- 경로에 한글·공백이 있으면 하위 프로세스 실행이 실패할 수 있으니 `C:\tools`처럼 영문 경로를 권장한다.
+
 ## 4. DICOM → NIfTI 변환 (dcm2niix)
 ```bash
 brew install dcm2niix   # Linux: apt install dcm2niix
 dcm2niix -z y -b y -d 9 -f "%s_%d" -o data/nifti/<case> data/raw/<case>
 ```
 `-d`는 하위 폴더 탐색 깊이 (기본 5). 깊은 폴더 구조의 DICOM은 9로 늘린다.
+
+**Windows**: https://github.com/rordenlab/dcm2niix/releases 에서 `dcm2niix_win.zip`을 받아 압축을 풀고,
+`dcm2niix.exe` 경로를 환경 변수로 지정한다 (PATH에 넣어도 됨). `pip install dcm2niix`로도 설치할 수 있다.
+```powershell
+setx DCM2NIIX "C:\tools\dcm2niix\dcm2niix.exe"
+dcm2niix -h                                # 설치 확인 (PATH에 넣은 경우)
+```
 
 웹에 등록된 시리즈는 `ai/dicom_converter.py`의 `convert_series()`가 변환한다.
 - 입력: 웹이 저장한 `data/dicom/<StudyInstanceUID>/<SeriesInstanceUID>/` 폴더 (시리즈 하나)
@@ -57,13 +81,15 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 {
   "status": "success",
   "model": "SynthSeg 1.0",
+  "input": {"shape": [156, 256, 256], "voxel_mm": [1.0, 1.0, 1.0], "axcodes": "RAS", "obliquity_deg": 2.7},
   "segmentation_path": "results/<case>/<T1>_synthseg.nii.gz",
   "volumes_ml": {"hippocampus_left": 4.287, "hippocampus_right": 4.587,
                  "ventricle_left": 10.522, "ventricle_right": 8.725, "...": "..."},
   "classification": {"available": false, "score": null},
   "mta": {
     "available": true,
-    "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>"},
+    "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>",
+              "tilt_deg": 2.7, "oblique": false},
     "index": {"left":  {"hippocampus_ml": 4.287, "inf_ventricle_ml": 0.856, "ratio": 0.2},
               "right": {"hippocampus_ml": 4.587, "inf_ventricle_ml": 0.509, "ratio": 0.111}},
     "scale": {"0": "위축 없음", "1": "맥락막 틈새만 넓어짐", "...": "..."},
@@ -73,13 +99,19 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
   "evans": {
     "available": true, "evans_index": 0.237, "frontal_horn_mm": 31.0, "inner_skull_mm": 131.0,
     "cutoff": 0.3, "above_cutoff": false,
-    "slice": {"axis": 2, "slice_index": 139, "world_si_mm": 2.7, "reference": "<입력 NIfTI>"},
+    "slice": {"axis": 2, "slice_index": 140, "world_si_mm": 4.5, "reference": "<입력 NIfTI>",
+              "tilt_deg": 1.1, "oblique": false},
     "lines": {"frontal_horn": [[R, A, S], [R, A, S]], "inner_skull": [[...], [...]]}
   },
   "inference_time_sec": 66.5
 }
 ```
 - 실패 시: `{"status": "error", "message": "<원인>"}` (예외를 던지지 않음)
+  - **입력 검사를 SynthSeg 전에 먼저 한다** (`ai/nifti_check.py`): 잘린·손상된 파일, NIfTI가 아닌 파일, 3D가 아닌 영상,
+    너무 얇은 볼륨(한 축 32 미만), NaN 값, 빈 영상, 잘못된 affine(축 크기 0·축 겹침·NaN), 비정상 복셀 간격(0.1~10mm 밖)
+  - 예상하지 못한 오류(메모리 부족 등)도 `"AI 분석 중 예상하지 못한 오류가 났습니다 (오류 종류: 내용)"`로 반환하고 로그에 남긴다
+  - MTA·Evans 계산이 실패해도 분할·부피 결과는 `success`로 주고 해당 항목만 `available: false`
+- `input`: 입력 검사 결과 (모양, 복셀 간격, 축 방향, 가장 많이 기운 축의 각도)
 - `volumes_ml` 키: hippocampus / ventricle / inf_ventricle / cortex / white_matter / thalamus / amygdala 각 `_left`·`_right`, 그리고 `all_labels_total`
 - 분할 영상은 1mm 등방성으로 출력되므로 원본 위에 겹칠 때는 affine 기준으로 리샘플링한다.
 
@@ -89,6 +121,10 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `scale`: MTA 0~4점 기준 문장 (화면 표시용 요약, 논문 그림은 쓰지 않음).
 - 화면 순서 제안: 단면 이동 → 검토자가 좌우 점수 입력·저장 → 그 뒤에 `index` 공개. 점수 입력 전에 AI 수치를 보여주지 않는다.
 - 해마를 찾지 못하면 `{"available": false, "message": ...}` (분석 전체는 success 유지).
+- **비스듬히 촬영한 영상**: 해마 중심의 실제 좌표를 원본 affine 역행렬로 바꾸므로 고른 단면은 해마 중심을 지난다.
+  다만 단면 자체가 진짜 관상면에서 기울어 있을 수 있어 `tilt_deg`(기운 각도)와 `oblique`(10도 초과)를 준다.
+  `oblique: true`면 화면에 "비스듬한 영상이라 MTA 판정이 달라질 수 있음, 관상면 재구성 권장" 경고를 띄운다.
+  (20도 기운 영상으로 테스트: 해마 중심을 지나는 단면 선택, 기운 각도 20도 확인. Evans도 같은 방식, 15도로 테스트)
 - **항목별 점수**: 검토자가 좌우 각각 `items` 세 항목의 등급(0~3)을 고르면
   `ai.mta.mta_assessment(left, right, age)`가 표에 따라 점수(0~4)를 제안한다.
   - 항목끼리 맞지 않으면(예: 해마는 심하게 줄었는데 측두각은 정상) `consistent: false`와 안내 문장 → 검토자가 다시 확인
@@ -100,8 +136,22 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `slice`: 입력 원본 기준 측정 축상면. `lines`: 측정선 양 끝 실제 좌표(mm, RAS) → 원본 affine의 역행렬로 복셀 위치로 바꿔 선을 그린다.
 - 전각은 시상보다 앞쪽 측뇌실, 단면에서 10복셀 미만으로 떨어진 조각은 분할 잡음으로 뺀다.
 - **한계**: SynthSeg는 뼈를 나누지 않아 두개 폭을 "분할된 머리 안 구조 폭"으로 근사한다 → 실제보다 약간 크게 나올 수 있다. 검토자가 직접 잰 값으로 바꿀 수 있게 한다.
-- 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위.
+- 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위. 측정 단면은 전각 측정선 가운데 점을 원본 좌표로 바꿔 고른다 (비스듬한 영상 대응).
 - 웹 환경에도 `nibabel`, `numpy`가 필요하다 (`ai/mta.py`는 TensorFlow 없이 동작).
+
+### 구조 기반 ROI를 다른 영상(FLAIR 등)에 겹치기 전: 정합 확인
+`ai.roi_analysis.labels_for_slice()`는 T1으로 만든 분할을 affine만으로 다른 영상에 옮긴다 (같은 날·같은 좌표계 가정).
+다른 날 찍었거나 좌표 정보가 어긋난 영상이면 ROI가 엉뚱한 곳에 놓이므로 먼저 확인한다.
+```python
+from ai.roi_analysis import check_alignment
+r = check_alignment(seg_path, flair_path)   # {"aligned", "inside_fraction", "csf_wm_ratio", "message"}
+if not r["aligned"]:
+    ...  # 구조 ROI 대신 사각형 ROI만 허용하고 r["message"]를 보여 준다
+```
+- 기준: 분할된 뇌의 95% 이상이 원본의 머리 신호 안 + 뇌실 위치 밝기가 백질의 70% 이하 (T1·FLAIR용, CSF가 밝은 T2에는 쓰지 않음)
+- 샘플: T1 0.998 / 0.30, FLAIR 0.985 / 0.49 → 정합. FLAIR를 앞뒤로 15mm 이상 옮기면 "어긋남"으로 잡힘.
+  **10mm 이하의 작은 어긋남은 못 잡는다** (그 정도는 육안 확인 필요).
+- 웹 환경에서 FLAIR(340×512×512) 기준 약 1.6초.
 
 ## 6. 확인된 실행 결과 (2026-12-05)
 | 항목 | 값 |
@@ -119,6 +169,20 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 python -m pytest tests
 ```
 TensorFlow·dcm2niix 없이 부피 파싱·입력 검사·오류 반환·MTA 단면 위치 계산·DICOM 변환 처리를 확인한다. `pytest`, `nibabel`, `numpy`가 있는 환경에서 실행한다 (예: `synthseg` 환경).
+
+## 8. 영상처리 비교 실험 다시 돌리기
+보고서 "영상처리·분석·검증" 장의 표·그림을 만드는 스크립트. 웹 환경(numpy, opencv, nibabel, matplotlib)에서 실행한다.
+```bash
+python scripts/compare_algorithms.py \
+    --t1 data/nifti/zenodo_7213153/2_Sag_T1_MPRAGE_1x1x1.nii.gz \
+    --flair data/nifti/zenodo_7213153/8_3D_Sag_T2_FLAIR_Cube.nii.gz \
+    --seg results/synthseg/t1_mprage_synthseg.nii.gz \
+    --out results/experiments          # 그림 없이 표만: --no-figures
+```
+- 입력 준비: Zenodo 7213153 DICOM을 4절 방법으로 변환 → T1을 5절 방법으로 SynthSeg 분할
+- 처음에 T1·FLAIR와 분할의 정합을 확인하고, 어긋나면 이유를 출력하고 멈춘다
+- ROI 넓이(mm²)는 원본 affine의 복셀 간격으로 계산한다 (해상도가 다른 MRI에서도 맞음)
+- 결과: `results/experiments/*.csv`, `*.png`, `summary.md` (약 4초, git에 올리지 않음)
 
 ## 데이터 관리
 - `data/`, `results/`, `models/`는 커밋하지 않는다.
