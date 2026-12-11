@@ -27,6 +27,13 @@ from .nifti_check import axis_tilt_deg
 LATERAL_VENTRICLE = (4, 43)
 THALAMUS = (10, 49)
 EVANS_CUTOFF = 0.3
+# 화면에 그대로 보여 줄 해석 문장. 0.3 기준은 고령자를 고려한 값이 아니어서
+# 70~85세 정상인에서도 자주 넘는다 (ADNI 검증: docs/ai-setup.md "Evans 해석" 참고).
+# 그래서 "수두증"이라고 단정하지 않고 원인 감별에 필요한 확인 사항을 함께 안내한다.
+EVANS_NOTE_ABOVE = ("뇌실 확대 소견 (Evans index > 0.3). 고령에서는 뇌 위축으로도 흔히 보이며, "
+                    "이 값만으로 수두증과 위축을 구별할 수 없습니다. 걸음 장애·소변 실수·인지 저하가 "
+                    "함께 있거나 정수리 쪽 뇌 고랑이 좁아져 있으면 정상압 수두증을 확인하세요.")
+EVANS_NOTE_NORMAL = "Evans index 0.3 이하: 뇌실 확대 소견 없음."
 
 
 class EvansError(ValueError):
@@ -81,7 +88,8 @@ def evans_index(seg_path: str | Path, reference_path: str | Path | None = None) 
     """SynthSeg 분할에서 Evans index를 계산한다.
 
     반환:
-      evans_index, frontal_horn_mm, inner_skull_mm, above_cutoff(>0.3)
+      evans_index, frontal_horn_mm, inner_skull_mm, above_cutoff(>0.3),
+      interpretation: 화면 표시용 해석 문장 (수두증을 단정하지 않음)
       slice: 측정한 축상면 위치 (reference_path를 주면 그 영상의 축·번호)
       lines: 측정선 양 끝의 실제 좌표(mm, RAS) — 화면에 선을 그릴 때 사용
     """
@@ -143,6 +151,7 @@ def evans_index(seg_path: str | Path, reference_path: str | Path | None = None) 
         "inner_skull_mm": round(skull_mm, 1),
         "cutoff": EVANS_CUTOFF,
         "above_cutoff": ratio > EVANS_CUTOFF,
+        "interpretation": EVANS_NOTE_ABOVE if ratio > EVANS_CUTOFF else EVANS_NOTE_NORMAL,
         "slice": _slice_in(reference_path or seg_path,
                            np.mean(lines["frontal_horn"], axis=0)),
         "lines": lines,

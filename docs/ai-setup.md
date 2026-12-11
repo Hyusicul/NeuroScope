@@ -102,6 +102,8 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
   "segmentation_path": "results/<case>/<T1>_synthseg.nii.gz",
   "volumes_ml": {"hippocampus_left": 4.287, "hippocampus_right": 4.587,
                  "ventricle_left": 10.522, "ventricle_right": 8.725, "...": "..."},
+  "volumes_pct": {"reference": "all_labels_total", "reference_ml": 1133.7,
+                  "hippocampus_left": 0.3781, "hippocampus_right": 0.4046, "hippocampus_total": 0.7827, "...": "..."},
   "classification": {"available": false, "score": null},
   "mta": {
     "available": true,
@@ -115,7 +117,7 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
   },
   "evans": {
     "available": true, "evans_index": 0.237, "frontal_horn_mm": 31.0, "inner_skull_mm": 131.0,
-    "cutoff": 0.3, "above_cutoff": false,
+    "cutoff": 0.3, "above_cutoff": false, "interpretation": "Evans index 0.3 이하: 뇌실 확대 소견 없음.",
     "slice": {"axis": 2, "slice_index": 140, "world_si_mm": 4.5, "reference": "<입력 NIfTI>",
               "tilt_deg": 1.1, "oblique": false},
     "lines": {"frontal_horn": [[R, A, S], [R, A, S]], "inner_skull": [[...], [...]]}
@@ -130,6 +132,8 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
   - MTA·Evans 계산이 실패해도 분할·부피 결과는 `success`로 주고 해당 항목만 `available: false`
 - `input`: 입력 검사 결과 (모양, 복셀 간격, 축 방향, 가장 많이 기운 축의 각도)
 - `volumes_ml` 키: hippocampus / ventricle / inf_ventricle / cortex / white_matter / thalamus / amygdala 각 `_left`·`_right`, 그리고 `all_labels_total`
+- `volumes_pct`: 해마·측두각·측뇌실 부피 ÷ SynthSeg 전체 라벨 부피 × 100 (머리 크기 보정, 좌·우·합계).
+  **화면에는 보정값을 함께 보여 준다**: ADNI AD·CN 각 30명에서 해마 부피의 구별력이 AUC 0.81 → 보정 후 0.91로 올랐다.
 - 분할 영상은 1mm 등방성으로 출력되므로 원본 위에 겹칠 때는 affine 기준으로 리샘플링한다.
 
 ### mta (특화 기능 A: MTA 시각 평가 보조)
@@ -153,6 +157,10 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `slice`: 입력 원본 기준 측정 축상면. `lines`: 측정선 양 끝 실제 좌표(mm, RAS) → 원본 affine의 역행렬로 복셀 위치로 바꿔 선을 그린다.
 - 전각은 시상보다 앞쪽 측뇌실, 단면에서 10복셀 미만으로 떨어진 조각은 분할 잡음으로 뺀다.
 - **한계**: SynthSeg는 뼈를 나누지 않아 두개 폭을 "분할된 머리 안 구조 폭"으로 근사한다 → 실제보다 약간 크게 나올 수 있다. 검토자가 직접 잰 값으로 바꿀 수 있게 한다.
+- **`interpretation`을 화면에 그대로 보여 준다.** 0.3 기준은 고령자를 고려한 값이 아니라서,
+  ADNI 70~85세 정상인 30명 중 19명(63%)이 0.3을 넘었다 (AD는 30명 중 21명). 그래서 "수두증"이라고 단정하지 않고,
+  위축으로도 흔하다는 점과 정상압 수두증 확인 조건(걸음 장애·소변 실수·인지 저하, 정수리 고랑 좁아짐)을 안내한다.
+  Evans index의 AD·CN 구별력은 AUC 0.63으로 낮다 → 치매 지표가 아니라 뇌실 확대 알림으로 쓴다.
 - 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위. 측정 단면은 전각 측정선 가운데 점을 원본 좌표로 바꿔 고른다 (비스듬한 영상 대응).
 - 웹 환경에도 `nibabel`, `numpy`가 필요하다 (`ai/mta.py`는 TensorFlow 없이 동작).
 
@@ -200,6 +208,40 @@ python scripts/compare_algorithms.py \
 - 처음에 T1·FLAIR와 분할의 정합을 확인하고, 어긋나면 이유를 출력하고 멈춘다
 - ROI 넓이(mm²)는 원본 affine의 복셀 간격으로 계산한다 (해상도가 다른 MRI에서도 맞음)
 - 결과: `results/experiments/*.csv`, `*.png`, `summary.md` (약 4초, git에 올리지 않음)
+
+## 9. ADNI AD·CN 그룹 비교 (실제 환자 검증)
+
+ADNI 승인을 받은 사람만 실행할 수 있다. **원본 영상·검색 결과 CSV·개인별 결과는 `data/adni/`에만 두고 커밋하지 않는다** (ADNI 약관상 재배포 금지, `.gitignore`의 `/data/`).
+두 스크립트는 화면에 대상자 ID를 출력하지 않고, 개인별 결과에는 익명 번호(AD_01, CN_01 …)만 쓴다.
+
+1. IDA Advanced Search: ADNI2·3, Research Group AD·CN, MRI, Description `MPRAGE`, 3D, SAGITTAL, SIEMENS, 70~85세
+   (결과 표시 항목에 Research Group, Visit, Image ID, Study Date 체크) → CSV를 `data/adni/`에 저장
+2. 대상자 선택 (한 사람당 첫 검사, 성별 같고 나이 가장 가까운 CN과 1:1 짝짓기)
+   ```bash
+   python scripts/adni_select.py data/adni/idaSearch_<날짜>.csv --n 30
+   # → data/adni/selected.csv, data/adni/image_ids.txt (IDA에서 이 ID로 컬렉션을 만들어 DICOM으로 내려받기)
+   ```
+3. 분석 (zip을 `data/adni/`에 두고, 웹 환경 python + SYNTHSEG 환경 변수)
+   ```bash
+   python scripts/adni_analyze.py --zips data/adni --selected data/adni/selected.csv
+   # → data/adni/results/{summary.md, cases.csv, fig_groups.png, fig_roc.png}
+   ```
+   끝난 증례는 `data/adni/work/cases/`에 저장되어, 중간에 멈춰도 다시 실행하면 이어서 한다.
+
+**결과 (2026-12-11, AD 30명·CN 30명, 평균 77.5세, ADNI2 3T Siemens, crop 160 + fast)**: 60건 모두 성공, 한 건 평균 16.2초
+
+| 지표 | AD vs CN | AUC (95% CI) |
+|---|---|---|
+| 해마 / 전체 라벨 부피 (%) | -16.8% | **0.91** (0.82–0.97) |
+| 측두각/해마 비율 (MTA 지표) | +101.7% | **0.84** (0.73–0.93) |
+| 해마 부피 (mL) | -15.9% | 0.81 (0.70–0.91) |
+| 측두각 부피 (mL) | +67.9% | 0.76 (0.64–0.87) |
+| 측뇌실 / 전체 (%) | +16.6% | 0.62 (0.47–0.76) |
+| Evans index | +6.6% | 0.63 (0.49–0.77) |
+
+- 해마 지표는 머리 크기로 보정했을 때 가장 잘 구별했다 → `volumes_pct` 추가
+- Evans index 0.3 초과: CN 19/30, AD 21/30 → 고령 정상인에서도 흔해 `interpretation` 문장으로 안내
+- 한계: 그룹당 30명, MCI 제외, Siemens 3T만, 기준값(진단 기준)은 정하지 않음
 
 ## 데이터 관리
 - `data/`, `results/`, `models/`는 커밋하지 않는다.
