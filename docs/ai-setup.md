@@ -66,7 +66,15 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
     "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>"},
     "index": {"left":  {"hippocampus_ml": 4.287, "inf_ventricle_ml": 0.856, "ratio": 0.2},
               "right": {"hippocampus_ml": 4.587, "inf_ventricle_ml": 0.509, "ratio": 0.111}},
-    "scale": {"0": "위축 없음", "1": "맥락막 틈새만 넓어짐", "...": "..."}
+    "scale": {"0": "위축 없음", "1": "맥락막 틈새만 넓어짐", "...": "..."},
+    "items": {"choroid_fissure": "맥락막 틈새 폭 (넓어짐)", "temporal_horn": "...", "hippocampal_height": "..."},
+    "item_grades": {"0": "정상", "1": "약간", "2": "중간", "3": "심함"}
+  },
+  "evans": {
+    "available": true, "evans_index": 0.237, "frontal_horn_mm": 31.0, "inner_skull_mm": 131.0,
+    "cutoff": 0.3, "above_cutoff": false,
+    "slice": {"axis": 2, "slice_index": 139, "world_si_mm": 2.7, "reference": "<입력 NIfTI>"},
+    "lines": {"frontal_horn": [[R, A, S], [R, A, S]], "inner_skull": [[...], [...]]}
   },
   "inference_time_sec": 66.5
 }
@@ -81,6 +89,18 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `scale`: MTA 0~4점 기준 문장 (화면 표시용 요약, 논문 그림은 쓰지 않음).
 - 화면 순서 제안: 단면 이동 → 검토자가 좌우 점수 입력·저장 → 그 뒤에 `index` 공개. 점수 입력 전에 AI 수치를 보여주지 않는다.
 - 해마를 찾지 못하면 `{"available": false, "message": ...}` (분석 전체는 success 유지).
+- **항목별 점수**: 검토자가 좌우 각각 `items` 세 항목의 등급(0~3)을 고르면
+  `ai.mta.mta_assessment(left, right, age)`가 표에 따라 점수(0~4)를 제안한다.
+  - 항목끼리 맞지 않으면(예: 해마는 심하게 줄었는데 측두각은 정상) `consistent: false`와 안내 문장 → 검토자가 다시 확인
+  - `age`를 주면 나이별 기준(75세 미만 ≥2, 75세 이상 ≥3)과 비교한 `above_cutoff`, 좌우 차이 `asymmetry`
+  - 제안 점수는 참고값이고 저장하는 최종 점수는 검토자가 확정한다.
+
+### evans (뇌실 확대 지표)
+- `evans_index` = 측뇌실 전각 바깥 벽 사이 최대 폭 ÷ 같은 축상면의 두개 안쪽 최대 폭. 0.3 초과면 `above_cutoff: true`.
+- `slice`: 입력 원본 기준 측정 축상면. `lines`: 측정선 양 끝 실제 좌표(mm, RAS) → 원본 affine의 역행렬로 복셀 위치로 바꿔 선을 그린다.
+- 전각은 시상보다 앞쪽 측뇌실, 단면에서 10복셀 미만으로 떨어진 조각은 분할 잡음으로 뺀다.
+- **한계**: SynthSeg는 뼈를 나누지 않아 두개 폭을 "분할된 머리 안 구조 폭"으로 근사한다 → 실제보다 약간 크게 나올 수 있다. 검토자가 직접 잰 값으로 바꿀 수 있게 한다.
+- 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위.
 - 웹 환경에도 `nibabel`, `numpy`가 필요하다 (`ai/mta.py`는 TensorFlow 없이 동작).
 
 ## 6. 확인된 실행 결과 (2026-12-05)
