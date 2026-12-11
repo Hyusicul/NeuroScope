@@ -258,6 +258,13 @@ def main() -> None:
     args = ap.parse_args()
     out = args.out; out.mkdir(parents=True, exist_ok=True)
 
+    # T1 분할을 FLAIR에 겹쳐도 되는지 먼저 확인 (다른 날 촬영 등으로 좌표가 어긋나면 중단)
+    for name, path in (("T1", args.t1), ("FLAIR", args.flair)):
+        align = ra.check_alignment(args.seg, path)
+        print(f"[정합] {name}: {align}")
+        if not align["aligned"]:
+            sys.exit(f"{name}: {align['message']}")
+
     # MTA 관상면 (T1, FLAIR 각각의 격자에서)
     m_t1 = find_mta_slice(args.seg, args.t1)
     m_fl = find_mta_slice(args.seg, args.flair)
@@ -278,9 +285,11 @@ def main() -> None:
     otsu_rows, otsu_outs, wm_ax = exp_otsu(fl_ax, lab_ax)
     sharp_rows, motion_demo = exp_quality(t1, fl_cor, brain_t1, brain_fl)
 
-    # ROI 기본 통계 (원본 vs CLAHE clip=2, 해마 ROI) — ROI 분석 예시
+    # ROI 기본 통계 (원본 vs CLAHE 기본값 clip=1·tile=4, 해마 ROI) — ROI 분석 예시
+    # 픽셀 넓이는 원본 영상의 복셀 간격으로 계산 (해상도가 다른 MRI에서도 mm²가 맞도록)
     hip = masks[0]
-    roi_cmp = ra.compare(t1_base, clahe_outs[(2.0, 8)], hip, pixel_area_mm2=1.0)
+    roi_cmp = ra.compare(t1_base, clahe_outs[(1.0, 4)], hip,
+                         pixel_area_mm2=ra.slice_pixel_area_mm2(args.t1, m_t1["axis"]))
 
     write_csv(out / "clahe.csv", clahe_rows)
     write_csv(out / "denoise.csv", den_t1 + den_fl)
@@ -309,7 +318,7 @@ def main() -> None:
         "## 4. 품질 지표 — 움직임·흐림 흉내 영상 (라플라시안 분산 vs 배경 고스트 비율)", "",
         md_table(sharp_rows, ["image", "condition", "level", "laplacian_var", "lap_ratio",
                               "ghost_ratio_pct", "ghost_vs_original"]), "",
-        "## 5. ROI 분석 예시 — 해마 ROI, 원본 vs CLAHE(clip=2, tile=8)", "",
+        "## 5. ROI 분석 예시 — 해마 ROI, 원본 vs CLAHE(기본값 clip=1, tile=4)", "",
         "| | 픽셀 수 | 넓이(mm²) | 평균 | 표준편차 | 최솟값 | 최댓값 |", "|---|---|---|---|---|---|---|",
         f"| 원본 | {b['n_pixels']} | {b['area_mm2']} | {b['mean']:.1f} | {b['std']:.1f} | {b['min']:.1f} | {b['max']:.1f} |",
         f"| CLAHE | {a['n_pixels']} | {a['area_mm2']} | {a['mean']:.1f} | {a['std']:.1f} | {a['min']:.1f} | {a['max']:.1f} |",

@@ -27,7 +27,10 @@ def test_evans_basic(tmp_path):
     assert r["evans_index"] == 0.3 and r["above_cutoff"] is False
     assert r["slice"]["axis"] == 2 and 18 <= r["slice"]["slice_index"] <= 21
     (x0, _, _), (x1, _, _) = r["lines"]["frontal_horn"]
-    assert (x0, x1) == (45.0, 74.0)
+    assert (x0, x1) == (44.5, 74.5)                       # 바깥 모서리끼리
+    for name, mm in (("frontal_horn", "frontal_horn_mm"), ("inner_skull", "inner_skull_mm")):
+        a, b = np.array(r["lines"][name])
+        assert np.linalg.norm(b - a) == pytest.approx(r[mm])   # 선 길이 = 측정값
 
 
 def test_evans_ignores_small_fragments(tmp_path):
@@ -59,3 +62,18 @@ def test_evans_errors(tmp_path):
     nib.save(nib.Nifti1Image(np.full((10, 10, 10), 2, np.int16), np.eye(4)), str(empty))
     with pytest.raises(EvansError, match="측뇌실"):
         evans_index(empty)
+
+
+def test_evans_slice_on_oblique_reference(tmp_path):
+    """원본이 15도 기울어져 있어도 측정 지점(전각 가운데)을 지나는 축상면을 고르고 기운 각도를 알려 준다."""
+    seg = _seg(tmp_path)
+    t = np.radians(15)
+    aff = np.eye(4)
+    aff[1:3, 1:3] = [[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]
+    ref = tmp_path / "oblique.nii.gz"
+    nib.save(nib.Nifti1Image(np.zeros((120, 140, 140), np.float32), aff), str(ref))
+    r = evans_index(seg, reference_path=ref)
+    mid = np.mean(r["lines"]["frontal_horn"], axis=0)
+    k = nib.affines.apply_affine(np.linalg.inv(aff), mid)[2]
+    assert r["slice"]["axis"] == 2 and r["slice"]["slice_index"] == int(np.rint(k))
+    assert r["slice"]["tilt_deg"] == pytest.approx(15, abs=0.1) and r["slice"]["oblique"] is True
