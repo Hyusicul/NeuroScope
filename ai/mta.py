@@ -82,3 +82,83 @@ def mta_index(volumes_ml: dict[str, float]) -> dict[str, dict]:
         ratio = round(inf_lv / hippo, 3) if hippo and inf_lv is not None else None
         result[side] = {"hippocampus_ml": hippo, "inf_ventricle_ml": inf_lv, "ratio": ratio}
     return result
+
+
+# ---------------------------------------------------------------------------
+# 항목별 평가 → MTA 점수
+#
+# MTA 척도는 관상면 한 장에서 세 가지를 본다 (Scheltens 1992 표를 요약).
+#   점수 | 맥락막 틈새 폭 | 측두각 폭 | 해마 높이
+#    0   |  정상          |  정상     |  정상
+#    1   |  ↑             |  정상     |  정상
+#    2   |  ↑↑            |  ↑        |  ↓
+#    3   |  ↑↑↑           |  ↑↑       |  ↓↓
+#    4   |  ↑↑↑           |  ↑↑↑      |  ↓↓↓
+# 검토자는 항목마다 0(정상)~3(심함)을 고르고, 점수는 이 표로 계산한다.
+# 계산된 점수는 제안값이며 최종 점수는 검토자가 확정한다.
+# ---------------------------------------------------------------------------
+MTA_ITEMS = {
+    "choroid_fissure": "맥락막 틈새 폭 (넓어짐)",
+    "temporal_horn": "측두각 폭 (넓어짐)",
+    "hippocampal_height": "해마 높이 (줄어듦)",
+}
+ITEM_GRADES = {0: "정상", 1: "약간", 2: "중간", 3: "심함"}
+
+# 항목 등급 → 그 항목이 가리키는 점수 (가능한 범위). 표에서 한 등급이 두 점수에 걸치면 범위로 둔다.
+_ITEM_TO_SCORE = {
+    "choroid_fissure": {0: (0, 0), 1: (1, 1), 2: (2, 2), 3: (3, 4)},
+    "temporal_horn": {0: (0, 1), 1: (2, 2), 2: (3, 3), 3: (4, 4)},
+    "hippocampal_height": {0: (0, 1), 1: (2, 2), 2: (3, 3), 3: (4, 4)},
+}
+
+# 나이별 비정상 기준 (흔히 쓰는 기준: 75세 미만 ≥2, 75세 이상 ≥3). 좌우 중 높은 점수로 판단.
+AGE_CUTOFFS = ((75, 2), (200, 3))
+
+
+def mta_score_from_items(items: dict[str, int]) -> dict:
+    """항목별 등급(0~3)으로 MTA 점수(0~4)를 제안한다.
+
+    - 세 항목이 가리키는 점수 범위가 겹치면 그 안에서 가장 높은 점수를 제안한다.
+    - 겹치지 않으면(예: 해마는 심하게 줄었는데 측두각은 정상) 가장 높은 쪽을 제안하고
+      consistent=False로 표시해 검토자가 다시 보게 한다.
+    """
+    missing = set(MTA_ITEMS) - set(items)
+    if missing:
+        raise MTAError(f"MTA 항목이 빠졌습니다: {', '.join(sorted(missing))}")
+    ranges = {}
+    for k in MTA_ITEMS:
+        g = items[k]
+        if isinstance(g, bool) or not isinstance(g, (int, np.integer)) or g not in ITEM_GRADES:
+            raise MTAError(f"{MTA_ITEMS[k]} 등급은 0~3 정수여야 합니다: {g!r}")
+        ranges[k] = _ITEM_TO_SCORE[k][int(g)]
+    lo = max(r[0] for r in ranges.values())
+    hi = min(r[1] for r in ranges.values())
+    consistent = lo <= hi
+    score = hi if consistent else max(r[1] for r in ranges.values())
+    note = "" if consistent else (
+        "항목끼리 가리키는 점수가 서로 다릅니다 ("
+        + ", ".join(f"{MTA_ITEMS[k].split(' (')[0]} {r[0]}~{r[1]}점" if r[0] != r[1]
+                    else f"{MTA_ITEMS[k].split(' (')[0]} {r[0]}점" for k, r in ranges.items())
+        + "). 가장 높은 점수를 제안했으니 단면을 다시 확인하세요.")
+    return {"score": score, "consistent": consistent, "item_ranges": ranges,
+            "description": MTA_SCALE[score], "note": note}
+
+
+def mta_cutoff(age: int | float | None) -> int | None:
+    """나이에 맞는 비정상 기준 점수. 나이를 모르면 None."""
+    if age is None:
+        return None
+    if not (0 < float(age) < 130):
+        raise MTAError(f"나이가 올바르지 않습니다: {age}")
+    return next(c for limit, c in AGE_CUTOFFS if age < limit)
+
+
+def mta_assessment(left: dict[str, int], right: dict[str, int], age: int | float | None = None) -> dict:
+    """좌우 항목 평가 → 좌우 제안 점수와 나이 기준 비교."""
+    res = {"left": mta_score_from_items(left), "right": mta_score_from_items(right)}
+    cutoff = mta_cutoff(age)
+    worst = max(res["left"]["score"], res["right"]["score"])
+    res["cutoff"] = cutoff
+    res["above_cutoff"] = None if cutoff is None else worst >= cutoff
+    res["asymmetry"] = abs(res["left"]["score"] - res["right"]["score"])
+    return res
