@@ -37,17 +37,25 @@ def _series_age(series: dict):
         return None
 
 
-def _run_analysis(study, series, user):
+def _current_digest(series):
+    """지금 서버에 저장된 시리즈 영상의 지문 (못 읽으면 None)."""
+    try:
+        return svc.image_digest(p.stem for p in series_directory(series).glob("*.dcm") if p.is_file())
+    except (ValueError, FileNotFoundError, OSError):
+        return None
+
+
+def _run_analysis(study, series, user, digest):
     from ai.inference import analyze_dicom
     out_dir = ROOT / "data" / "ai" / series["series_uid"]
     with st.spinner("AI 분석 중입니다 (1분 정도 걸립니다)..."):
         result = analyze_dicom(series_directory(series), out_dir)
     summary = svc.summarize_result(result)
-    svc.save_result(study, series, user, summary, result.get("nifti_path", ""))
+    svc.save_result(study, series, user, summary, result.get("nifti_path", ""), image_digest=digest)
     return summary
 
 
-def _reading_form(study_uid, series, result, user, age_default, saved):
+def _reading_form(study_uid, series, result, user, age_default, saved, digest):
     st.markdown("**1) 관상면에서 해마 확인** — AI가 해마 몸통을 지나는 단면을 골랐습니다. 숫자는 아직 보여 주지 않습니다.")
     mta = (result or {}).get("mta") or {}
     if mta.get("available") and result.get("nifti_path") and Path(result["nifti_path"]).is_file():
@@ -59,27 +67,35 @@ def _reading_form(study_uid, series, result, user, age_default, saved):
         st.info("관상면 영상을 표시할 수 없습니다. MRI 뷰어에서 해마를 확인하세요.")
 
     items, grades = svc.item_options()
+    if svc.is_stale(saved, digest):
+        st.info("영상이 추가되거나 바뀌어 이전 판독 입력은 불러오지 않았습니다. 새 영상으로 다시 평가하세요.")
+        saved = None
     prev = (saved or {}).get("mta_items") or {}
-    with st.form(f"reading_{series['series_uid']}"):
+    options = [None, *grades]
+    # 입력란 이름에 영상 지문을 넣어, 영상이 바뀌면 예전 선택값이 남지 않게 한다
+    with st.form(f"reading_{series['series_uid']}_{digest}"):
         st.markdown("**2) MTA 항목 평가** (좌우 각각)")
         cols = st.columns(2)
         values = {}
         for col, side, name in ((cols[0], "right", "환자 오른쪽"), (cols[1], "left", "환자 왼쪽")):
             col.markdown(f"*{name}*")
-            values[side] = {k: col.selectbox(label, list(grades), format_func=grades.__getitem__,
-                                             index=int((prev.get(side) or {}).get(k, 0)), key=f"{series['series_uid']}_{side}_{k}")
+            values[side] = {k: col.selectbox(label, options,
+                                             format_func=lambda g: "선택" if g is None else grades[g],
+                                             index=options.index((prev.get(side) or {}).get(k)),
+                                             key=f"{series['series_uid']}_{digest}_{side}_{k}")
                             for k, label in items.items()}
         age = st.number_input("나이 (기준 점수 계산용)", 0, 120, int(age_default or 0),
                               help="DICOM의 PatientAge에서 읽었습니다. 0이면 기준 비교를 하지 않습니다.")
         st.markdown("**3) 뇌실·정상압 수두증 확인 목록** (해당하는 것만 체크)")
         prev_c = (saved or {}).get("nph_checklist") or {}
-        checks = {k: st.checkbox(label, value=bool(prev_c.get(k)), key=f"{series['series_uid']}_nph_{k}")
+        checks = {k: st.checkbox(label, value=bool(prev_c.get(k)), key=f"{series['series_uid']}_{digest}_nph_{k}")
                   for k, label in svc.NPH_CHECKLIST.items()}
         memo = st.text_area("판독 메모 (선택)", value=(saved or {}).get("memo", ""), max_chars=svc.MEMO_MAX)
         ok = st.form_submit_button("판독 입력 저장", type="primary")
     if ok:
         try:
             reading = svc.build_reading(values["left"], values["right"], age, checks, memo)
+            reading["image_digest"] = digest
             svc.save_reading(study_uid, series["series_uid"], user, reading)
         except (svc.AIServiceError, PermissionError) as e:
             st.error(str(e))
@@ -159,6 +175,7 @@ def show_ai_analysis(user):
     status = svc.workflow_of(study)["status"]
     st.write("검사 상태:", STATUS_LABELS.get(status, status))
 
+    digest = _current_digest(series)
     try:
         result = svc.load_result(uid)
         reading = svc.load_reading(study_uid, uid) if svc.can_view_reading(study, user) else None
@@ -171,7 +188,7 @@ def show_ai_analysis(user):
         if svc.can_run(study, user):
             if st.button("AI 분석 실행", type="primary", key=f"run_{uid}"):
                 try:
-                    result = _run_analysis(study, series, user)
+                    result = _run_analysis(study, series, user, digest)
                 except (svc.AIServiceError, PermissionError, ValueError, FileNotFoundError) as e:
                     st.error(str(e))
                 except Exception as e:  # noqa: BLE001
@@ -180,6 +197,17 @@ def show_ai_analysis(user):
                     st.rerun()
         else:
             st.info("점검 완료·배정·판독 중 상태에서 관리자 또는 배정된 판독의가 실행할 수 있습니다.")
+    elif svc.is_stale(result, digest):
+        st.warning("분석 뒤에 영상이 추가되거나 바뀌었습니다. 지금 결과는 이전 영상 기준이라 다시 분석해야 합니다.")
+        if svc.can_run(study, user) and st.button("다시 분석", type="primary", key=f"rerun_{uid}"):
+            try:
+                _run_analysis(study, series, user, digest)
+            except (svc.AIServiceError, PermissionError, ValueError, FileNotFoundError) as e:
+                st.error(str(e))
+            except Exception as e:  # noqa: BLE001
+                st.error(f"AI 분석 실패: {type(e).__name__}")
+            else:
+                st.rerun()
     elif result.get("status") == "success":
         st.success("AI 분석이 끝났습니다." + ("" if svc.ai_visible(study, user) else " 결과는 판독 제출 뒤 공개됩니다."))
     else:
@@ -187,7 +215,7 @@ def show_ai_analysis(user):
 
     st.subheader("② 판독의 입력")
     if svc.can_edit_reading(study, user):
-        reading = _reading_form(study_uid, series, result, user, _series_age(series), reading)
+        reading = _reading_form(study_uid, series, result, user, _series_age(series), reading, digest)
     elif reading:
         _show_reading(reading)
     elif status in ("assigned",) and user["role"] == "reviewer":
@@ -200,5 +228,7 @@ def show_ai_analysis(user):
         st.info("AI 결과는 판독 제출 뒤에 공개됩니다. 먼저 영상을 보고 판단한 뒤 AI와 비교하세요.")
     elif result is None:
         st.info("AI 분석 결과가 없습니다.")
+    elif svc.is_stale(result, digest):
+        st.warning("AI 결과가 이전 영상 기준이라 비교하지 않습니다. 다시 분석한 뒤 확인하세요.")
     else:
         _show_ai(result, reading)

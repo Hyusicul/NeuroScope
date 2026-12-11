@@ -11,8 +11,11 @@ REG = {"uid": "g1", "role": "registrar"}
 ZERO = {k: 0 for k in svc.MTA_ITEMS}
 
 
-def study(status, assignee="r1", lock=None):
-    return {"workflow": {"status": status, "revision": 3, "assignee_uid": assignee, "lock_owner": lock}}
+def study(status, assignee="r1", lock=None, report=None):
+    if report is None and status in ("submitted", "completed"):
+        report = {"text": "판독 요약", "author_uid": assignee}
+    return {"workflow": {"status": status, "revision": 3, "assignee_uid": assignee, "lock_owner": lock,
+                         "report": report}}
 
 
 def summary(ratio=0.2, pct=0.75, evans=0.25):
@@ -143,3 +146,24 @@ def test_nph_hint():
 def test_invalid_uid_rejected():
     with pytest.raises(svc.AIServiceError):
         svc.reading_id("../etc", "1.2.3")
+
+
+def test_ai_hidden_without_report():
+    assert not svc.ai_visible(study("submitted", report={}), REV)
+
+
+def test_image_digest_and_staleness():
+    d = svc.image_digest(["1.2.3", "1.2.4"])
+    assert d == svc.image_digest(["1.2.4", "1.2.3"])            # 순서 무관
+    assert d != svc.image_digest(["1.2.3", "1.2.4", "1.2.5"])   # 영상 추가
+    assert svc.is_stale({"image_digest": d}, svc.image_digest(["1.2.3"]))
+    assert not svc.is_stale({"image_digest": d}, d)
+    assert not svc.is_stale({}, d) and not svc.is_stale(None, d) and not svc.is_stale({"image_digest": d}, None)
+
+
+def test_build_reading_requires_every_item():
+    partial = {"choroid_fissure": 1, "temporal_horn": None, "hippocampal_height": 1}
+    with pytest.raises(svc.AIServiceError, match="모두 선택"):
+        svc.build_reading(partial, ZERO, 70, {})
+    with pytest.raises(svc.AIServiceError, match="오른쪽"):
+        svc.build_reading(ZERO, {}, 70, {})

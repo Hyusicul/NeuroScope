@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from copy import deepcopy
@@ -77,9 +78,28 @@ def can_view_reading(study: dict, user: dict) -> bool:
 
 def ai_visible(study: dict, user: dict) -> bool:
     """AI 정량 결과 공개 여부: 판독 제출 뒤, manager 또는 배정된 판독의."""
-    if workflow_of(study)["status"] not in VISIBLE_STATUSES:
+    w = workflow_of(study)
+    # PR #12 workflow_service.ai_visible과 같은 규칙: 제출·완료 + 판독 요약이 있어야 공개
+    if w["status"] not in VISIBLE_STATUSES or not w.get("report"):
         return False
     return user.get("role") == "manager" or _is_assignee(study, user)
+
+
+# ---------- 영상 변경 감지 (순수 함수) ----------
+
+def image_digest(sop_names) -> str:
+    """시리즈를 이루는 영상 파일 이름(SOP UID) 목록의 지문. 영상이 추가·교체되면 바뀐다."""
+    names = sorted(str(n) for n in sop_names)
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:16]
+
+
+def is_stale(record: dict | None, current_digest: str | None) -> bool:
+    """저장된 분석 결과·판독 입력이 지금 영상과 다른 영상으로 만든 것인지.
+
+    지문이 없는 예전 기록은 판단할 수 없으므로 stale로 보지 않는다."""
+    if not record or not current_digest or not record.get("image_digest"):
+        return False
+    return record["image_digest"] != current_digest
 
 
 # ---------- 판독 입력 (순수 함수) ----------
@@ -95,7 +115,13 @@ def parse_dicom_age(value) -> int | None:
 
 
 def build_reading(left: dict, right: dict, age, checklist: dict, memo: str = "") -> dict:
-    """판독의 입력을 검사하고 MTA 제안 점수를 붙인다. 잘못된 입력은 AIServiceError."""
+    """판독의 입력을 검사하고 MTA 제안 점수를 붙인다. 잘못된 입력은 AIServiceError.
+
+    항목 등급이 None(화면에서 '선택')이면 저장하지 않는다 → 보지 않고 저장하는 누락 방지."""
+    missing = [f"{side} {MTA_ITEMS[k].split(' (')[0]}" for side, items in (("오른쪽", right), ("왼쪽", left))
+               for k in MTA_ITEMS if (items or {}).get(k) is None]
+    if missing:
+        raise AIServiceError("MTA 항목을 모두 선택하세요: " + ", ".join(missing))
     try:
         age = None if age in (None, "", 0) else int(age)
         assessment = mta_assessment(left, right, age)
@@ -237,12 +263,14 @@ def load_result(series_uid: str, db=None) -> dict | None:
     return snap.to_dict() if snap.exists else None
 
 
-def save_result(study: dict, series: dict, user: dict, summary: dict, nifti_path: str, db=None) -> None:
+def save_result(study: dict, series: dict, user: dict, summary: dict, nifti_path: str,
+                image_digest: str | None = None, db=None) -> None:
     if not can_run(study, user):
         raise PermissionError("이 검사에서 AI 분석을 실행할 권한이 없습니다.")
     from firebase_admin import firestore
     doc = {**deepcopy(summary), "study_uid": _check_name(series.get("study_uid")),
            "series_uid": _check_name(series.get("series_uid")), "nifti_path": str(nifti_path),
+           "image_digest": image_digest, "file_count": series.get("file_count"),
            "run_by_uid": user["uid"], "run_by_role": user["role"],
            "created_at": firestore.SERVER_TIMESTAMP}
     _db(db).collection(RESULTS).document(doc["series_uid"]).set(doc)
