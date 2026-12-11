@@ -56,3 +56,51 @@ def test_mta_index_ratio_and_missing_values():
                      "hippocampus_right": 0.0, "inf_ventricle_right": 0.5})
     assert out["left"]["ratio"] == 0.2
     assert out["right"]["ratio"] is None  # 해마 0 → 나눗셈 안 함
+
+
+from ai.mta import mta_assessment, mta_cutoff, mta_score_from_items  # noqa: E402
+
+
+@pytest.mark.parametrize("items, score", [
+    ((0, 0, 0), 0),
+    ((1, 0, 0), 1),
+    ((2, 1, 1), 2),
+    ((3, 2, 2), 3),
+    ((3, 3, 3), 4),
+    ((3, 2, 3), 4),   # 해마 심함 → 4 (측두각 2는 3점이지만 맥락막 3은 3~4점)
+])
+def test_mta_score_from_consistent_items(items, score):
+    r = mta_score_from_items(dict(zip(("choroid_fissure", "temporal_horn", "hippocampal_height"), items)))
+    if items == (3, 2, 3):
+        assert r["consistent"] is False and r["score"] == 4 and "다시 확인" in r["note"]
+    else:
+        assert r["consistent"] is True and r["score"] == score and r["note"] == ""
+
+
+def test_mta_inconsistent_items_flagged():
+    r = mta_score_from_items({"choroid_fissure": 0, "temporal_horn": 0, "hippocampal_height": 3})
+    assert r["score"] == 4 and r["consistent"] is False
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ({"choroid_fissure": 1, "temporal_horn": 0}, "빠졌"),
+    ({"choroid_fissure": 4, "temporal_horn": 0, "hippocampal_height": 0}, "0~3"),
+    ({"choroid_fissure": 1.5, "temporal_horn": 0, "hippocampal_height": 0}, "0~3"),
+    ({"choroid_fissure": True, "temporal_horn": 0, "hippocampal_height": 0}, "0~3"),
+])
+def test_mta_items_rejected(bad, msg):
+    with pytest.raises(MTAError, match=msg):
+        mta_score_from_items(bad)
+
+
+def test_mta_cutoff_and_assessment():
+    assert mta_cutoff(None) is None and mta_cutoff(70) == 2 and mta_cutoff(75) == 3
+    with pytest.raises(MTAError):
+        mta_cutoff(0)
+    normal = {"choroid_fissure": 1, "temporal_horn": 0, "hippocampal_height": 0}
+    atrophy = {"choroid_fissure": 2, "temporal_horn": 1, "hippocampal_height": 1}
+    r = mta_assessment(normal, atrophy, age=70)
+    assert (r["left"]["score"], r["right"]["score"]) == (1, 2)
+    assert r["cutoff"] == 2 and r["above_cutoff"] is True and r["asymmetry"] == 1
+    assert mta_assessment(normal, atrophy, age=80)["above_cutoff"] is False
+    assert mta_assessment(normal, normal)["above_cutoff"] is None

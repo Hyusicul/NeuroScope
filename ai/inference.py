@@ -4,7 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from ai.dicom_converter import DicomConversionError, convert_series
-from ai.mta import MTA_SCALE, MTAError, find_mta_slice, mta_index
+from ai.evans import EvansError, evans_index
+from ai.mta import ITEM_GRADES, MTA_ITEMS, MTA_SCALE, MTAError, find_mta_slice, mta_index
 from ai.segmentation import SynthSegError, run_synthseg
 
 
@@ -26,9 +27,18 @@ def analyze_mri(nifti_path: str | Path, out_dir: str | Path = "results") -> dict
             "slice": find_mta_slice(seg.segmentation_path, reference_path=nifti_path),
             "index": mta_index(seg.volumes_ml),
             "scale": MTA_SCALE,
+            # 검토자 입력 화면용: 항목별 등급(0~3)을 받아 ai.mta.mta_assessment()로 점수 제안
+            "items": MTA_ITEMS,
+            "item_grades": ITEM_GRADES,
         }
     except MTAError as e:
         mta = {"available": False, "message": str(e)}
+
+    # Evans index: 측뇌실 전각 폭 / 두개 안쪽 폭 (0.3 초과 = 뇌실 확대)
+    try:
+        evans = {"available": True, **evans_index(seg.segmentation_path, reference_path=nifti_path)}
+    except EvansError as e:
+        evans = {"available": False, "message": str(e)}
 
     return {
         "status": "success",
@@ -38,6 +48,7 @@ def analyze_mri(nifti_path: str | Path, out_dir: str | Path = "results") -> dict
         # 분류 모델은 학습 데이터(ADNI/OASIS) 확보 후 추가 예정
         "classification": {"available": False, "score": None},
         "mta": mta,
+        "evans": evans,
         "inference_time_sec": seg.inference_time_sec,
     }
 
