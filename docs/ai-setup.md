@@ -45,6 +45,22 @@ setx SYNTHSEG_PYTHON "<위에서 출력된 python.exe 경로>"
 ```
 - 경로에 한글·공백이 있으면 하위 프로세스 실행이 실패할 수 있으니 `C:\tools`처럼 영문 경로를 권장한다.
 
+### 메모리를 줄인 실행 설정 (JCloud용, 기본값)
+JCloud 최대 사양이 메모리 4 GiB(`student.medium`)라 SynthSeg 기본 설정(최대 8 GiB)으로는 실행할 수 없다.
+그래서 `--crop 160 --fast`를 기본으로 쓴다 (`ai/segmentation.py`).
+
+| 설정 | 최대 메모리 | 시간 | 기본 설정 대비 |
+|---|---|---|---|
+| 기본 (crop 192) | 8.0 GiB | 71초 | - |
+| **crop 160 + fast (기본값)** | **4.6 GiB** | **14초** | 해마 부피(CSV) 좌 +1.0%, 우 +0.4%, 해마 Dice 0.97, 뇌 전체 Dice 0.96, Evans 0.237 동일, MTA 단면 106 동일 |
+| crop 128 + fast | 4.2 GiB | 8초 | 뇌 가장자리가 잘림 (뇌 전체 Dice 0.89) → 쓰지 않음 |
+
+(샘플 T1 156×256×256, Apple M4 CPU 4 threads에서 측정. Linux에서는 다를 수 있음)
+- crop은 뇌 가운데 160mm만 분석한다. 해마·뇌실·Evans 측정 부위는 포함되고 뇌 바깥 가장자리만 일부 빠진다.
+- 4.6 GiB도 4 GiB를 넘으므로 **JCloud 서버에 스왑(4~6 GB)을 추가**해야 한다.
+- 메모리가 넉넉한 환경에서 원래 설정으로 돌리려면 `SYNTHSEG_CROP=0`, `SYNTHSEG_FAST=0`.
+- 실행 설정은 결과의 `synthseg_settings`에 남는다 (재현용).
+
 ## 4. DICOM → NIfTI 변환 (dcm2niix)
 ```bash
 brew install dcm2niix   # Linux: apt install dcm2niix
@@ -81,6 +97,7 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 {
   "status": "success",
   "model": "SynthSeg 1.0",
+  "synthseg_settings": {"crop": 160, "fast": true, "threads": 4},
   "input": {"shape": [156, 256, 256], "voxel_mm": [1.0, 1.0, 1.0], "axcodes": "RAS", "obliquity_deg": 2.7},
   "segmentation_path": "results/<case>/<T1>_synthseg.nii.gz",
   "volumes_ml": {"hippocampus_left": 4.287, "hippocampus_right": 4.587,

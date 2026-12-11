@@ -79,3 +79,49 @@ def test_run_synthseg_passes_absolute_paths(tmp_path, monkeypatch):
     cmd = seen["cmd"]
     assert cmd[cmd.index("--i") + 1] == str(work / "t1.nii.gz")
     assert cmd[cmd.index("--o") + 1].startswith(str(work / "out"))
+
+
+def _capture_cmd(tmp_path, monkeypatch):
+    import subprocess
+
+    synthseg_dir = tmp_path / "SynthSeg"
+    synthseg_dir.mkdir()
+    fake_python = tmp_path / "python"
+    fake_python.write_text("")
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    monkeypatch.setenv("SYNTHSEG_DIR", str(synthseg_dir))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(fake_python))
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 1, "", "fail")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(SynthSegError):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")
+    return seen["cmd"]
+
+
+def test_low_memory_settings_by_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("SYNTHSEG_CROP", raising=False)
+    monkeypatch.delenv("SYNTHSEG_FAST", raising=False)
+    cmd = _capture_cmd(tmp_path, monkeypatch)
+    assert cmd[cmd.index("--crop") + 1] == "160" and "--fast" in cmd
+
+
+def test_full_settings_by_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYNTHSEG_CROP", "0")
+    monkeypatch.setenv("SYNTHSEG_FAST", "0")
+    cmd = _capture_cmd(tmp_path, monkeypatch)
+    assert "--crop" not in cmd and "--fast" not in cmd
+
+
+@pytest.mark.parametrize("value", ["abc", "100", "64", "300"])
+def test_bad_crop_rejected(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("SYNTHSEG_CROP", value)
+    monkeypatch.setenv("SYNTHSEG_DIR", str(tmp_path))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(tmp_path))
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    with pytest.raises(SynthSegError, match="SYNTHSEG_CROP"):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")

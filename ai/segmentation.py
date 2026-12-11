@@ -6,6 +6,12 @@ SynthSeg은 오래된 TensorFlow 의존성 때문에 웹 앱과 같은 환경에
 환경 변수
 - SYNTHSEG_DIR:    SynthSeg 저장소 경로 (https://github.com/BBillot/SynthSeg)
 - SYNTHSEG_PYTHON: SynthSeg 전용 환경의 python 실행 파일 경로
+- SYNTHSEG_CROP:   (선택) 분석 영역 크기(mm). 기본 160, 0이면 SynthSeg 기본값(192)
+- SYNTHSEG_FAST:   (선택) 1이면 후처리 일부 생략(--fast). 기본 1
+
+메모리 (샘플 T1 156×256×256, 맥 측정): 기본 설정 최대 8.0 GiB / --crop 160 --fast 4.6 GiB.
+JCloud 최대 사양이 메모리 4 GiB라 crop 160 + fast를 기본으로 한다 (스왑 필요).
+기본 설정 대비 해마 부피(CSV) +1.0%/+0.4%, 해마 Dice 0.97, Evans index·MTA 단면 동일 (docs/ai-setup.md).
 """
 from __future__ import annotations
 
@@ -46,6 +52,25 @@ class SegmentationResult:
     volumes_ml: dict[str, float]
     inference_time_sec: float
     model: str
+    settings: dict | None = None     # 재현용 실행 설정 (crop, fast, threads)
+
+
+DEFAULT_CROP = 160
+DEFAULT_FAST = True
+
+
+def _setting_from_env() -> tuple[int | None, bool]:
+    raw_crop = os.environ.get("SYNTHSEG_CROP", str(DEFAULT_CROP)).strip()
+    raw_fast = os.environ.get("SYNTHSEG_FAST", "1" if DEFAULT_FAST else "0").strip()
+    try:
+        crop = int(raw_crop)
+    except ValueError as e:
+        raise SynthSegError(f"SYNTHSEG_CROP은 정수여야 합니다: {raw_crop!r}") from e
+    if crop != 0 and not 96 <= crop <= 256:
+        raise SynthSegError(f"SYNTHSEG_CROP은 0 또는 96~256이어야 합니다: {crop}")
+    if crop % 32 != 0 and crop != 0:
+        raise SynthSegError(f"SYNTHSEG_CROP은 32의 배수여야 합니다 (네트워크 구조): {crop}")
+    return (crop or None), raw_fast not in ("0", "false", "False", "")
 
 
 def _env_path(name: str) -> Path:
@@ -95,6 +120,11 @@ def run_synthseg(nifti_path: str | Path, out_dir: str | Path, *, threads: int = 
            "--vol", str(vol_path), "--cpu", "--threads", str(threads)]
     if v1:
         cmd.append("--v1")
+    crop, fast = _setting_from_env()
+    if crop:
+        cmd += ["--crop", str(crop)]
+    if fast:
+        cmd.append("--fast")
 
     start = time.perf_counter()
     try:
@@ -113,4 +143,5 @@ def run_synthseg(nifti_path: str | Path, out_dir: str | Path, *, threads: int = 
         volumes_ml=read_volumes_csv(vol_path),
         inference_time_sec=round(elapsed, 1),
         model="SynthSeg 1.0" if v1 else "SynthSeg 2.0",
+        settings={"crop": crop or 192, "fast": fast, "threads": threads},
     )

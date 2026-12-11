@@ -72,6 +72,7 @@ def _analyze_mri(nifti_path: str | Path, out_dir: str | Path) -> dict:
     return {
         "status": "success",
         "model": seg.model,
+        "synthseg_settings": seg.settings,
         "input": input_info,
         "segmentation_path": str(seg.segmentation_path),
         "volumes_ml": seg.volumes_ml,
