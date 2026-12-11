@@ -10,6 +10,7 @@ from firebase_service import (
 )
 
 from dicom_service import show_upload
+from ai_view import show_ai_analysis
 
 st.set_page_config(
     page_title="NeuroScope",
@@ -335,11 +336,7 @@ elif menu == "MRI 뷰어":
 
 elif menu == "AI 분석":
 
-    st.caption("NEUROSCOPE / AI ANALYSIS")
-    st.title("AI 분석")
-    st.write("AI 기반 뇌 구조 분할 및 정량 분석을 수행합니다.")
-
-    st.info("AI 모델 연동 기능 개발 예정")
+    show_ai_analysis(user)
 
 
 # ==========================================

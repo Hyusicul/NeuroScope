@@ -1,0 +1,145 @@
+import json
+
+import pytest
+
+import ai_service as svc
+
+MGR = {"uid": "m1", "role": "manager"}
+REV = {"uid": "r1", "role": "reviewer"}
+OTHER = {"uid": "r2", "role": "reviewer"}
+REG = {"uid": "g1", "role": "registrar"}
+ZERO = {k: 0 for k in svc.MTA_ITEMS}
+
+
+def study(status, assignee="r1", lock=None):
+    return {"workflow": {"status": status, "revision": 3, "assignee_uid": assignee, "lock_owner": lock}}
+
+
+def summary(ratio=0.2, pct=0.75, evans=0.25):
+    return {"status": "success", "volumes_ml": {"hippocampus_left": 4.0, "hippocampus_right": 4.0},
+            "volumes_pct": {"hippocampus_total": pct},
+            "mta": {"available": True, "index": {"left": {"ratio": ratio}, "right": {"ratio": ratio}}},
+            "evans": {"available": True, "evans_index": evans, "cutoff": 0.3, "above_cutoff": evans > 0.3,
+                      "interpretation": "해석"}}
+
+
+def test_missing_workflow_is_received():
+    assert svc.workflow_of({})["status"] == "received"
+    assert not svc.can_run({}, MGR)
+
+
+@pytest.mark.parametrize("status", ["qc_complete", "assigned", "reading"])
+def test_run_allowed_for_manager_and_assignee(status):
+    assert svc.can_run(study(status), MGR)
+    assert svc.can_run(study(status), REV)
+    assert not svc.can_run(study(status), OTHER)
+    assert not svc.can_run(study(status), REG)
+
+
+@pytest.mark.parametrize("status", ["received", "submitted", "completed"])
+def test_run_denied_outside_run_statuses(status):
+    assert not svc.can_run(study(status), MGR)
+
+
+def test_reading_requires_lock_owner_in_reading():
+    assert svc.can_edit_reading(study("reading", lock="r1"), REV)
+    assert not svc.can_edit_reading(study("reading", lock=None), REV)
+    assert not svc.can_edit_reading(study("assigned"), REV)
+    assert not svc.can_edit_reading(study("submitted", lock="r1"), REV)
+    assert not svc.can_edit_reading(study("reading", lock="m1"), MGR)
+
+
+def test_ai_hidden_until_submitted():
+    for status in ("qc_complete", "assigned", "reading"):
+        assert not svc.ai_visible(study(status, lock="r1"), REV)
+        assert not svc.ai_visible(study(status), MGR)
+    for status in ("submitted", "completed"):
+        assert svc.ai_visible(study(status), REV)
+        assert svc.ai_visible(study(status), MGR)
+        assert not svc.ai_visible(study(status), OTHER)
+        assert not svc.ai_visible(study(status), REG)
+
+
+@pytest.mark.parametrize("value,expected", [("075Y", 75), ("018M", 1), ("010D", None), ("", None),
+                                            (None, None), ("75", None), ("200Y", None)])
+def test_parse_dicom_age(value, expected):
+    assert svc.parse_dicom_age(value) == expected
+
+
+def test_build_reading_scores_and_nph_pattern():
+    left = {"choroid_fissure": 2, "temporal_horn": 2, "hippocampal_height": 2}
+    r = svc.build_reading(left, ZERO, 80, {"ventricle_enlarged": True, "tight_convexity": True,
+                                           "sylvian_dilated": True, "callosal_angle_acute": True})
+    assert r["mta"]["left"] == 3 and r["mta"]["right"] == 0
+    assert r["mta"]["cutoff"] == 3 and r["mta"]["above_cutoff"] is True
+    assert r["nph_pattern"] is True
+    json.dumps(r, allow_nan=False)
+
+
+def test_build_reading_nph_pattern_needs_ventricle_enlarged():
+    r = svc.build_reading(ZERO, ZERO, None, {"tight_convexity": True, "sylvian_dilated": True,
+                                             "callosal_angle_acute": True})
+    assert r["nph_pattern"] is False and r["mta"]["cutoff"] is None
+
+
+def test_build_reading_rejects_bad_input():
+    with pytest.raises(svc.AIServiceError):
+        svc.build_reading({"choroid_fissure": 5, "temporal_horn": 0, "hippocampal_height": 0}, ZERO, 70, {})
+    with pytest.raises(svc.AIServiceError):
+        svc.build_reading(ZERO, ZERO, 70, {"unknown": True})
+    with pytest.raises(svc.AIServiceError):
+        svc.build_reading(ZERO, ZERO, 70, {}, memo="x" * (svc.MEMO_MAX + 1))
+
+
+def test_inconsistent_items_flagged():
+    odd = {"choroid_fissure": 0, "temporal_horn": 0, "hippocampal_height": 3}
+    r = svc.build_reading(odd, ZERO, 70, {})
+    assert r["mta"]["consistent"] is False and r["mta"]["notes"]
+
+
+def test_summarize_drops_paths_and_rejects_nan():
+    res = {"status": "success", "model": "SynthSeg 1.0", "volumes_ml": {"a": 1.0}, "volumes_pct": {},
+           "segmentation_path": "/secret/path.nii.gz", "nifti_path": "/x.nii.gz",
+           "mta": {"available": True, "slice": {"axis": 1, "reference": "/x.nii.gz"}, "index": {}},
+           "evans": {"available": True, "evans_index": 0.25, "lines": {"a": [[0, 0, 0]]},
+                     "slice": {"axis": 2, "reference": "/x"}}, "inference_time_sec": 15.0}
+    s = svc.summarize_result(res)
+    text = json.dumps(s)
+    assert "/secret" not in text and "reference" not in text and "lines" not in text
+    res["volumes_ml"]["a"] = float("nan")
+    with pytest.raises(svc.AIServiceError):
+        svc.summarize_result(res)
+    assert svc.summarize_result({"status": "error", "message": "boom"}) == {"status": "error", "message": "boom"}
+
+
+def test_compare_agreement_and_disagreement():
+    normal = svc.build_reading(ZERO, ZERO, 80, {})
+    rows = {r["항목"]: r for r in svc.compare(normal, summary(ratio=0.2, evans=0.25))}
+    assert rows["내측 측두엽 위축 (MTA)"]["확인"] == "일치"
+    assert rows["뇌실 확대 (Evans index)"]["확인"] == "일치"
+    rows = {r["항목"]: r for r in svc.compare(normal, summary(ratio=0.9, evans=0.35))}
+    assert rows["내측 측두엽 위축 (MTA)"]["확인"].startswith("방향 다름")
+    assert rows["뇌실 확대 (Evans index)"]["확인"].startswith("방향 다름")
+
+
+def test_compare_without_reading_or_age():
+    rows = svc.compare(None, summary())
+    assert all(r["판독의"] == "—" for r in rows)
+    no_age = svc.build_reading(ZERO, ZERO, None, {})
+    assert svc.compare(no_age, summary())[0]["확인"] == "—"
+
+
+def test_nph_hint():
+    assert svc.nph_hint(None, summary(evans=0.25)) is None
+    preserved = svc.nph_hint(None, summary(pct=0.72, evans=0.33))
+    assert "위축만으로는 설명되지 않을 수" in preserved
+    atrophic = svc.nph_hint(None, summary(pct=0.55, evans=0.33))
+    assert "위축에 따른 뇌실 확대" in atrophic
+    r = svc.build_reading(ZERO, ZERO, 80, {"ventricle_enlarged": True, "tight_convexity": True,
+                                          "sylvian_dilated": True, "callosal_angle_acute": True})
+    assert "수두증 패턴" in svc.nph_hint(r, summary(pct=0.72, evans=0.33))
+
+
+def test_invalid_uid_rejected():
+    with pytest.raises(svc.AIServiceError):
+        svc.reading_id("../etc", "1.2.3")
