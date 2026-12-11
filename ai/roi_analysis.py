@@ -212,3 +212,78 @@ def edge_strength(image: Any, mask: Any) -> float:
     if m.shape != img.shape or not m.any():
         raise ROIError("경계 세기를 계산할 ROI가 비어 있거나 크기가 다릅니다.")
     return float(np.hypot(gx, gy)[m].mean())
+
+
+def slice_pixel_area_mm2(ref_path: str | Path, axis: int) -> float:
+    """원본 영상에서 axis 축을 따라 자른 단면의 픽셀 한 칸 넓이 (mm²).
+
+    단면을 이루는 나머지 두 축의 복셀 간격(affine 열 벡터 길이)을 곱한다. 비스듬한 영상도 맞다.
+    """
+    import nibabel as nib
+
+    aff = nib.load(str(ref_path)).affine
+    if axis not in (0, 1, 2):
+        raise ROIError(f"축 번호는 0, 1, 2 중 하나여야 합니다: {axis}")
+    spacing = np.sqrt((aff[:3, :3] ** 2).sum(axis=0))
+    a, b = (i for i in range(3) if i != axis)
+    return float(spacing[a] * spacing[b])
+
+
+# 정합 확인 기준: 같은 촬영 좌표계면 뇌는 원본의 머리 신호 안에 있고, 뇌실(CSF)은 백질보다 어둡다
+# (T1·FLAIR 기준. T2처럼 CSF가 밝은 시퀀스에는 쓰지 않는다)
+ALIGN_MIN_INSIDE = 0.95
+ALIGN_MAX_CSF_WM = 0.7
+
+
+def check_alignment(seg_path: str | Path, ref_path: str | Path, *, step: int = 2) -> dict:
+    """SynthSeg 분할(T1 기준)을 다른 영상(FLAIR 등)에 그대로 겹쳐도 되는지 확인한다.
+
+    labels_for_slice는 두 영상이 같은 촬영 좌표계라고 가정하고 affine만으로 옮긴다.
+    다른 날 찍었거나 좌표 정보가 어긋난 영상이면 구조 ROI가 엉뚱한 곳에 놓이므로, 쓰기 전에 확인한다.
+
+    지표
+    - inside_fraction: 분할된 뇌 복셀이 원본의 머리 신호 영역 안에 떨어지는 비율 (정합되면 ≈1)
+    - csf_wm_ratio:    원본에서 측뇌실 위치의 평균 밝기 ÷ 백질 위치의 평균 밝기
+                       (T1·FLAIR에서 정합되면 뇌실이 훨씬 어두움 → 작음, 어긋나면 1에 가까움)
+    반환: {"aligned": bool, "inside_fraction", "csf_wm_ratio", "message"}
+    """
+    import nibabel as nib
+
+    seg = nib.load(str(seg_path))
+    ref = nib.load(str(ref_path))
+    lab = np.asarray(seg.dataobj)[::step, ::step, ::step]
+    data = np.asarray(ref.dataobj, dtype=np.float32)
+    if data.ndim == 4:
+        data = data[..., 0]
+    sub = np.diag([step, step, step, 1.0])
+    to_ref = np.linalg.inv(ref.affine) @ seg.affine @ sub
+
+    def sample(mask):
+        ijk = np.argwhere(mask)
+        r = np.rint(nib.affines.apply_affine(to_ref, ijk)).astype(int)
+        ok = np.all((r >= 0) & (r < np.array(data.shape[:3])), axis=1)
+        vals = np.full(len(ijk), np.nan, dtype=np.float32)
+        vals[ok] = data[tuple(r[ok].T)]
+        return vals
+
+    brain = sample(lab > 0)
+    if brain.size == 0:
+        raise ROIError("분할 결과에 뇌 라벨이 없습니다.")
+    hi = float(np.percentile(data[data > 0], 99)) if np.any(data > 0) else 1.0
+    head_level = 0.1 * hi            # 배경(공기)보다 밝은 수준. 어두운 뇌실(FLAIR CSF)도 머리 안으로 침
+    inside = float(np.mean(np.nan_to_num(brain, nan=-np.inf) > head_level))
+
+    csf = sample(np.isin(lab, LABEL_GROUPS["lateral_ventricle"]))
+    wm = sample(np.isin(lab, LABEL_GROUPS["white_matter"]))
+    csf_m, wm_m = np.nanmean(csf) if np.isfinite(csf).any() else np.nan, \
+        np.nanmean(wm) if np.isfinite(wm).any() else np.nan
+    ratio = float(csf_m / wm_m) if np.isfinite(csf_m) and np.isfinite(wm_m) and wm_m > 0 else None
+
+    aligned = inside >= ALIGN_MIN_INSIDE and ratio is not None and ratio <= ALIGN_MAX_CSF_WM
+    if aligned:
+        msg = "분할과 원본 영상의 위치가 맞습니다."
+    else:
+        msg = ("분할 결과가 이 영상과 맞지 않습니다 (다른 날 촬영했거나 좌표 정보가 다를 수 있음). "
+               "구조 기반 ROI를 쓰지 말고 사각형 ROI를 쓰거나, 이 영상으로 분할을 다시 하세요.")
+    return {"aligned": aligned, "inside_fraction": round(inside, 3),
+            "csf_wm_ratio": None if ratio is None else round(ratio, 3), "message": msg}
