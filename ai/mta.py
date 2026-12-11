@@ -15,6 +15,8 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
+from .nifti_check import axis_tilt_deg
+
 # FreeSurfer 라벨 번호 (SynthSeg 출력)
 HIPPOCAMPUS_LABELS = {"left": 17, "right": 53}
 
@@ -26,6 +28,10 @@ MTA_SCALE = {
     3: "해마 높이가 중간 정도 줄어듦",
     4: "해마 부피가 심하게 줄어듦",
 }
+
+
+# 이 각도보다 기울어진 단면이면 "비스듬한 영상" 경고 (관상면 재구성 권장)
+OBLIQUE_WARN_DEG = 10.0
 
 
 class MTAError(ValueError):
@@ -40,7 +46,11 @@ def find_mta_slice(seg_path: str | Path, reference_path: str | Path | None = Non
     주지 않으면 분할 영상 기준으로 반환한다.
 
     반환: {"axis": 관상면을 넘기는 복셀 축(0/1/2), "slice_index": 해당 축의 번호,
-          "world_ap_mm": 앞뒤 좌표(mm, +가 앞쪽), "reference": 기준 영상 경로}
+          "world_ap_mm": 앞뒤 좌표(mm, +가 앞쪽), "reference": 기준 영상 경로,
+          "tilt_deg": 단면이 진짜 관상면에서 기운 각도, "oblique": 10도 초과 여부}
+
+    비스듬한 영상도 해마 중심의 실제 좌표를 원본 affine 역행렬로 바꾸므로, 고른 단면은
+    해마 중심을 지난다. 다만 단면 자체가 기울어 있으므로 tilt_deg로 알려 준다.
     """
     seg = nib.load(str(seg_path))
     labels = np.asarray(seg.dataobj)
@@ -61,11 +71,16 @@ def find_mta_slice(seg_path: str | Path, reference_path: str | Path | None = Non
     vox = nib.affines.apply_affine(np.linalg.inv(ref.affine), target)
     size = ref.shape[axis]
     index = int(np.clip(np.rint(vox[axis]), 0, size - 1))
+    tilt = axis_tilt_deg(ref.affine, axis, 1)
     return {
         "axis": axis,
         "slice_index": index,
         "world_ap_mm": round(float(target[1]), 1),
         "reference": str(ref_path),
+        # 비스듬히 촬영한 영상: 복셀 단면이 진짜 관상면에서 기운 각도. 해마 중심은 이 단면 위에 있지만
+        # 단면 자체가 기울어 MTA 판정이 달라질 수 있으므로 화면에 경고를 띄운다.
+        "tilt_deg": round(tilt, 1),
+        "oblique": tilt > OBLIQUE_WARN_DEG,
     }
 
 

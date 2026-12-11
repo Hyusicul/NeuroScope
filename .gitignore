@@ -232,3 +232,8 @@ firebase-adminsdk*.json
 data/
 results/
 models/
+
+# 의료영상 파일 (ADNI 약관상 재배포 금지, 개인정보) — 절대 커밋하지 않음
+*.dcm
+*.nii
+*.nii.gz

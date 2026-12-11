@@ -28,12 +28,52 @@ export SYNTHSEG_DIR=~/tools/SynthSeg
 export SYNTHSEG_PYTHON=$(conda run -n synthseg which python)
 ```
 
+### Windows (PowerShell)
+> 아래는 설치 방법 정리이고, **Windows에서 SynthSeg 추론까지 실행해 본 것은 아니다** (자동 테스트는 Windows에서 통과 확인, PR #3 리뷰).
+```powershell
+git clone --depth 1 https://github.com/BBillot/SynthSeg.git C:\tools\SynthSeg
+conda create -n synthseg python=3.11
+conda activate synthseg
+pip install -r requirements-ai.txt        # TensorFlow 2.15는 Windows에서 CPU 전용
+
+# 현재 창에서만
+$env:SYNTHSEG_DIR = "C:\tools\SynthSeg"
+$env:SYNTHSEG_PYTHON = (conda run -n synthseg python -c "import sys; print(sys.executable)")
+# 계속 쓰려면 (새 창부터 적용)
+setx SYNTHSEG_DIR "C:\tools\SynthSeg"
+setx SYNTHSEG_PYTHON "<위에서 출력된 python.exe 경로>"
+```
+- 경로에 한글·공백이 있으면 하위 프로세스 실행이 실패할 수 있으니 `C:\tools`처럼 영문 경로를 권장한다.
+
+### 메모리를 줄인 실행 설정 (JCloud용, 기본값)
+JCloud 최대 사양이 메모리 4 GiB(`student.medium`)라 SynthSeg 기본 설정(최대 8 GiB)으로는 실행할 수 없다.
+그래서 `--crop 160 --fast`를 기본으로 쓴다 (`ai/segmentation.py`).
+
+| 설정 | 최대 메모리 | 시간 | 기본 설정 대비 |
+|---|---|---|---|
+| 기본 (crop 192) | 8.0 GiB | 71초 | - |
+| **crop 160 + fast (기본값)** | **4.6 GiB** | **14초** | 해마 부피(CSV) 좌 +1.0%, 우 +0.4%, 해마 Dice 0.97, 뇌 전체 Dice 0.96, Evans 0.237 동일, MTA 단면 106 동일 |
+| crop 128 + fast | 4.2 GiB | 8초 | 뇌 가장자리가 잘림 (뇌 전체 Dice 0.89) → 쓰지 않음 |
+
+(샘플 T1 156×256×256, Apple M4 CPU 4 threads에서 측정. Linux에서는 다를 수 있음)
+- crop은 뇌 가운데 160mm만 분석한다. 해마·뇌실·Evans 측정 부위는 포함되고 뇌 바깥 가장자리만 일부 빠진다.
+- 4.6 GiB도 4 GiB를 넘으므로 **JCloud 서버에 스왑(4~6 GB)을 추가**해야 한다.
+- 메모리가 넉넉한 환경에서 원래 설정으로 돌리려면 `SYNTHSEG_CROP=0`, `SYNTHSEG_FAST=0`.
+- 실행 설정은 결과의 `synthseg_settings`에 남는다 (재현용).
+
 ## 4. DICOM → NIfTI 변환 (dcm2niix)
 ```bash
 brew install dcm2niix   # Linux: apt install dcm2niix
 dcm2niix -z y -b y -d 9 -f "%s_%d" -o data/nifti/<case> data/raw/<case>
 ```
 `-d`는 하위 폴더 탐색 깊이 (기본 5). 깊은 폴더 구조의 DICOM은 9로 늘린다.
+
+**Windows**: https://github.com/rordenlab/dcm2niix/releases 에서 `dcm2niix_win.zip`을 받아 압축을 풀고,
+`dcm2niix.exe` 경로를 환경 변수로 지정한다 (PATH에 넣어도 됨). `pip install dcm2niix`로도 설치할 수 있다.
+```powershell
+setx DCM2NIIX "C:\tools\dcm2niix\dcm2niix.exe"
+dcm2niix -h                                # 설치 확인 (PATH에 넣은 경우)
+```
 
 웹에 등록된 시리즈는 `ai/dicom_converter.py`의 `convert_series()`가 변환한다.
 - 입력: 웹이 저장한 `data/dicom/<StudyInstanceUID>/<SeriesInstanceUID>/` 폴더 (시리즈 하나)
@@ -57,13 +97,18 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 {
   "status": "success",
   "model": "SynthSeg 1.0",
+  "synthseg_settings": {"crop": 160, "fast": true, "threads": 4},
+  "input": {"shape": [156, 256, 256], "voxel_mm": [1.0, 1.0, 1.0], "axcodes": "RAS", "obliquity_deg": 2.7},
   "segmentation_path": "results/<case>/<T1>_synthseg.nii.gz",
   "volumes_ml": {"hippocampus_left": 4.287, "hippocampus_right": 4.587,
                  "ventricle_left": 10.522, "ventricle_right": 8.725, "...": "..."},
+  "volumes_pct": {"reference": "all_labels_total", "reference_ml": 1133.7,
+                  "hippocampus_left": 0.3781, "hippocampus_right": 0.4046, "hippocampus_total": 0.7827, "...": "..."},
   "classification": {"available": false, "score": null},
   "mta": {
     "available": true,
-    "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>"},
+    "slice": {"axis": 1, "slice_index": 106, "world_ap_mm": -12.8, "reference": "<입력 NIfTI>",
+              "tilt_deg": 2.7, "oblique": false},
     "index": {"left":  {"hippocampus_ml": 4.287, "inf_ventricle_ml": 0.856, "ratio": 0.2},
               "right": {"hippocampus_ml": 4.587, "inf_ventricle_ml": 0.509, "ratio": 0.111}},
     "scale": {"0": "위축 없음", "1": "맥락막 틈새만 넓어짐", "...": "..."},
@@ -72,15 +117,23 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
   },
   "evans": {
     "available": true, "evans_index": 0.237, "frontal_horn_mm": 31.0, "inner_skull_mm": 131.0,
-    "cutoff": 0.3, "above_cutoff": false,
-    "slice": {"axis": 2, "slice_index": 139, "world_si_mm": 2.7, "reference": "<입력 NIfTI>"},
+    "cutoff": 0.3, "above_cutoff": false, "interpretation": "Evans index 0.3 이하: 뇌실 확대 소견 없음.",
+    "slice": {"axis": 2, "slice_index": 140, "world_si_mm": 4.5, "reference": "<입력 NIfTI>",
+              "tilt_deg": 1.1, "oblique": false},
     "lines": {"frontal_horn": [[R, A, S], [R, A, S]], "inner_skull": [[...], [...]]}
   },
   "inference_time_sec": 66.5
 }
 ```
 - 실패 시: `{"status": "error", "message": "<원인>"}` (예외를 던지지 않음)
+  - **입력 검사를 SynthSeg 전에 먼저 한다** (`ai/nifti_check.py`): 잘린·손상된 파일, NIfTI가 아닌 파일, 3D가 아닌 영상,
+    너무 얇은 볼륨(한 축 32 미만), NaN 값, 빈 영상, 잘못된 affine(축 크기 0·축 겹침·NaN), 비정상 복셀 간격(0.1~10mm 밖)
+  - 예상하지 못한 오류(메모리 부족 등)도 `"AI 분석 중 예상하지 못한 오류가 났습니다 (오류 종류: 내용)"`로 반환하고 로그에 남긴다
+  - MTA·Evans 계산이 실패해도 분할·부피 결과는 `success`로 주고 해당 항목만 `available: false`
+- `input`: 입력 검사 결과 (모양, 복셀 간격, 축 방향, 가장 많이 기운 축의 각도)
 - `volumes_ml` 키: hippocampus / ventricle / inf_ventricle / cortex / white_matter / thalamus / amygdala 각 `_left`·`_right`, 그리고 `all_labels_total`
+- `volumes_pct`: 해마·측두각·측뇌실 부피 ÷ SynthSeg 전체 라벨 부피 × 100 (머리 크기 보정, 좌·우·합계).
+  **화면에는 보정값을 함께 보여 준다**: ADNI AD·CN 각 30명에서 해마 부피의 구별력이 AUC 0.81 → 보정 후 0.91로 올랐다.
 - 분할 영상은 1mm 등방성으로 출력되므로 원본 위에 겹칠 때는 affine 기준으로 리샘플링한다.
 
 ### mta (특화 기능 A: MTA 시각 평가 보조)
@@ -89,6 +142,10 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `scale`: MTA 0~4점 기준 문장 (화면 표시용 요약, 논문 그림은 쓰지 않음).
 - 화면 순서 제안: 단면 이동 → 검토자가 좌우 점수 입력·저장 → 그 뒤에 `index` 공개. 점수 입력 전에 AI 수치를 보여주지 않는다.
 - 해마를 찾지 못하면 `{"available": false, "message": ...}` (분석 전체는 success 유지).
+- **비스듬히 촬영한 영상**: 해마 중심의 실제 좌표를 원본 affine 역행렬로 바꾸므로 고른 단면은 해마 중심을 지난다.
+  다만 단면 자체가 진짜 관상면에서 기울어 있을 수 있어 `tilt_deg`(기운 각도)와 `oblique`(10도 초과)를 준다.
+  `oblique: true`면 화면에 "비스듬한 영상이라 MTA 판정이 달라질 수 있음, 관상면 재구성 권장" 경고를 띄운다.
+  (20도 기운 영상으로 테스트: 해마 중심을 지나는 단면 선택, 기운 각도 20도 확인. Evans도 같은 방식, 15도로 테스트)
 - **항목별 점수**: 검토자가 좌우 각각 `items` 세 항목의 등급(0~3)을 고르면
   `ai.mta.mta_assessment(left, right, age)`가 표에 따라 점수(0~4)를 제안한다.
   - 항목끼리 맞지 않으면(예: 해마는 심하게 줄었는데 측두각은 정상) `consistent: false`와 안내 문장 → 검토자가 다시 확인
@@ -100,8 +157,26 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 - `slice`: 입력 원본 기준 측정 축상면. `lines`: 측정선 양 끝 실제 좌표(mm, RAS) → 원본 affine의 역행렬로 복셀 위치로 바꿔 선을 그린다.
 - 전각은 시상보다 앞쪽 측뇌실, 단면에서 10복셀 미만으로 떨어진 조각은 분할 잡음으로 뺀다.
 - **한계**: SynthSeg는 뼈를 나누지 않아 두개 폭을 "분할된 머리 안 구조 폭"으로 근사한다 → 실제보다 약간 크게 나올 수 있다. 검토자가 직접 잰 값으로 바꿀 수 있게 한다.
-- 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위.
+- **`interpretation`을 화면에 그대로 보여 준다.** 0.3 기준은 고령자를 고려한 값이 아니라서,
+  ADNI 70~85세 정상인 30명 중 19명(63%)이 0.3을 넘었다 (AD는 30명 중 21명). 그래서 "수두증"이라고 단정하지 않고,
+  위축으로도 흔하다는 점과 정상압 수두증 확인 조건(걸음 장애·소변 실수·인지 저하, 정수리 고랑 좁아짐)을 안내한다.
+  Evans index의 AD·CN 구별력은 AUC 0.63으로 낮다 → 치매 지표가 아니라 뇌실 확대 알림으로 쓴다.
+- 샘플(Zenodo T1): 0.237 (전각 31mm / 131mm), 정상 범위. 측정 단면은 전각 측정선 가운데 점을 원본 좌표로 바꿔 고른다 (비스듬한 영상 대응).
 - 웹 환경에도 `nibabel`, `numpy`가 필요하다 (`ai/mta.py`는 TensorFlow 없이 동작).
+
+### 구조 기반 ROI를 다른 영상(FLAIR 등)에 겹치기 전: 정합 확인
+`ai.roi_analysis.labels_for_slice()`는 T1으로 만든 분할을 affine만으로 다른 영상에 옮긴다 (같은 날·같은 좌표계 가정).
+다른 날 찍었거나 좌표 정보가 어긋난 영상이면 ROI가 엉뚱한 곳에 놓이므로 먼저 확인한다.
+```python
+from ai.roi_analysis import check_alignment
+r = check_alignment(seg_path, flair_path)   # {"aligned", "inside_fraction", "csf_wm_ratio", "message"}
+if not r["aligned"]:
+    ...  # 구조 ROI 대신 사각형 ROI만 허용하고 r["message"]를 보여 준다
+```
+- 기준: 분할된 뇌의 95% 이상이 원본의 머리 신호 안 + 뇌실 위치 밝기가 백질의 70% 이하 (T1·FLAIR용, CSF가 밝은 T2에는 쓰지 않음)
+- 샘플: T1 0.998 / 0.30, FLAIR 0.985 / 0.49 → 정합. FLAIR를 앞뒤로 15mm 이상 옮기면 "어긋남"으로 잡힘.
+  **10mm 이하의 작은 어긋남은 못 잡는다** (그 정도는 육안 확인 필요).
+- 웹 환경에서 FLAIR(340×512×512) 기준 약 1.6초.
 
 ## 6. 확인된 실행 결과 (2026-12-05)
 | 항목 | 값 |
@@ -119,6 +194,54 @@ result = analyze_dicom("data/dicom/<study_uid>/<series_uid>", out_dir="results/<
 python -m pytest tests
 ```
 TensorFlow·dcm2niix 없이 부피 파싱·입력 검사·오류 반환·MTA 단면 위치 계산·DICOM 변환 처리를 확인한다. `pytest`, `nibabel`, `numpy`가 있는 환경에서 실행한다 (예: `synthseg` 환경).
+
+## 8. 영상처리 비교 실험 다시 돌리기
+보고서 "영상처리·분석·검증" 장의 표·그림을 만드는 스크립트. 웹 환경(numpy, opencv, nibabel, matplotlib)에서 실행한다.
+```bash
+python scripts/compare_algorithms.py \
+    --t1 data/nifti/zenodo_7213153/2_Sag_T1_MPRAGE_1x1x1.nii.gz \
+    --flair data/nifti/zenodo_7213153/8_3D_Sag_T2_FLAIR_Cube.nii.gz \
+    --seg results/synthseg/t1_mprage_synthseg.nii.gz \
+    --out results/experiments          # 그림 없이 표만: --no-figures
+```
+- 입력 준비: Zenodo 7213153 DICOM을 4절 방법으로 변환 → T1을 5절 방법으로 SynthSeg 분할
+- 처음에 T1·FLAIR와 분할의 정합을 확인하고, 어긋나면 이유를 출력하고 멈춘다
+- ROI 넓이(mm²)는 원본 affine의 복셀 간격으로 계산한다 (해상도가 다른 MRI에서도 맞음)
+- 결과: `results/experiments/*.csv`, `*.png`, `summary.md` (약 4초, git에 올리지 않음)
+
+## 9. ADNI AD·CN 그룹 비교 (실제 환자 검증)
+
+ADNI 승인을 받은 사람만 실행할 수 있다. **원본 영상·검색 결과 CSV·개인별 결과는 `data/adni/`에만 두고 커밋하지 않는다** (ADNI 약관상 재배포 금지, `.gitignore`의 `/data/`).
+두 스크립트는 화면에 대상자 ID를 출력하지 않고, 개인별 결과에는 익명 번호(AD_01, CN_01 …)만 쓴다.
+
+1. IDA Advanced Search: ADNI2·3, Research Group AD·CN, MRI, Description `MPRAGE`, 3D, SAGITTAL, SIEMENS, 70~85세
+   (결과 표시 항목에 Research Group, Visit, Image ID, Study Date 체크) → CSV를 `data/adni/`에 저장
+2. 대상자 선택 (한 사람당 첫 검사, 성별 같고 나이 가장 가까운 CN과 1:1 짝짓기)
+   ```bash
+   python scripts/adni_select.py data/adni/idaSearch_<날짜>.csv --n 30
+   # → data/adni/selected.csv, data/adni/image_ids.txt (IDA에서 이 ID로 컬렉션을 만들어 DICOM으로 내려받기)
+   ```
+3. 분석 (zip을 `data/adni/`에 두고, 웹 환경 python + SYNTHSEG 환경 변수)
+   ```bash
+   python scripts/adni_analyze.py --zips data/adni --selected data/adni/selected.csv
+   # → data/adni/results/{summary.md, cases.csv, fig_groups.png, fig_roc.png}
+   ```
+   끝난 증례는 `data/adni/work/cases/`에 저장되어, 중간에 멈춰도 다시 실행하면 이어서 한다.
+
+**결과 (2026-12-11, AD 30명·CN 30명, 평균 77.5세, ADNI2 3T Siemens, crop 160 + fast)**: 60건 모두 성공, 한 건 평균 16.2초
+
+| 지표 | AD vs CN | AUC (95% CI) |
+|---|---|---|
+| 해마 / 전체 라벨 부피 (%) | -16.8% | **0.91** (0.82–0.97) |
+| 측두각/해마 비율 (MTA 지표) | +101.7% | **0.84** (0.73–0.93) |
+| 해마 부피 (mL) | -15.9% | 0.81 (0.70–0.91) |
+| 측두각 부피 (mL) | +67.9% | 0.76 (0.64–0.87) |
+| 측뇌실 / 전체 (%) | +16.6% | 0.62 (0.47–0.76) |
+| Evans index | +6.6% | 0.63 (0.49–0.77) |
+
+- 해마 지표는 머리 크기로 보정했을 때 가장 잘 구별했다 → `volumes_pct` 추가
+- Evans index 0.3 초과: CN 19/30, AD 21/30 → 고령 정상인에서도 흔해 `interpretation` 문장으로 안내
+- 한계: 그룹당 30명, MCI 제외, Siemens 3T만, 기준값(진단 기준)은 정하지 않음
 
 ## 데이터 관리
 - `data/`, `results/`, `models/`는 커밋하지 않는다.

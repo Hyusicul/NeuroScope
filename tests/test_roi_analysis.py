@@ -106,3 +106,37 @@ def test_white_matter_core_trims_only_cortex_side():
     assert core[:, 6:16].all()           # 뇌실 옆은 유지
     with pytest.raises(ra.ROIError, match="떨어진 백질"):
         ra.white_matter_core(labels, cortex_margin_px=15)
+
+
+def test_slice_pixel_area_uses_in_plane_spacing(tmp_path):
+    p = tmp_path / "ref.nii.gz"
+    nib.save(nib.Nifti1Image(np.zeros((4, 4, 4), np.float32), np.diag([0.5, 0.8, 2.0, 1])), p)
+    assert ra.slice_pixel_area_mm2(p, axis=1) == pytest.approx(0.5 * 2.0)   # 관상면: 좌우 × 위아래
+    assert ra.slice_pixel_area_mm2(p, axis=2) == pytest.approx(0.5 * 0.8)
+    with pytest.raises(ra.ROIError):
+        ra.slice_pixel_area_mm2(p, axis=3)
+
+
+def _phantom_pair(tmp_path, shift_mm=0.0):
+    """머리(밝음) 안에 백질(밝음)과 뇌실(어두움). 분할은 같은 위치, 원본은 shift_mm만큼 어긋나게 저장."""
+    img = np.zeros((60, 60, 60), np.float32)
+    img[10:50, 10:50, 10:50] = 300            # 머리·백질
+    img[25:35, 25:35, 25:35] = 60             # 뇌실 (어두움)
+    lab = np.zeros((60, 60, 60), np.int16)
+    lab[14:46, 14:46, 14:46] = 2
+    lab[25:35, 25:35, 25:35] = 4
+    nib.save(nib.Nifti1Image(lab, np.eye(4)), tmp_path / "seg.nii.gz")
+    aff = np.eye(4)
+    aff[1, 3] = shift_mm
+    nib.save(nib.Nifti1Image(img, aff), tmp_path / "ref.nii.gz")
+    return tmp_path / "seg.nii.gz", tmp_path / "ref.nii.gz"
+
+
+def test_check_alignment_accepts_same_space(tmp_path):
+    r = ra.check_alignment(*_phantom_pair(tmp_path), step=1)
+    assert r["aligned"] is True and r["inside_fraction"] == 1.0 and r["csf_wm_ratio"] == pytest.approx(0.2)
+
+
+def test_check_alignment_rejects_shifted_image(tmp_path):
+    r = ra.check_alignment(*_phantom_pair(tmp_path, shift_mm=12), step=1)
+    assert r["aligned"] is False and "사각형 ROI" in r["message"]
