@@ -13,6 +13,7 @@ from pydicom.pixels import apply_modality_lut
 from pydicom.uid import UID
 from firebase_service import get_db
 from ai.viewer_panel import show_processing_panel
+from processing_view import show_processing_history
 
 ROOT = Path(__file__).resolve().parent
 
@@ -299,4 +300,15 @@ def show_viewer(user):
         arr,
         key=f"processing_{uid}_{index}",
         pixel_spacing=ds.get("PixelSpacing")
+    )
+
+    st.divider()
+
+    show_processing_history(
+        user,
+        s,
+        ds,
+        arr,
+        processing_record,
+        key=f"history_{uid}_{index}"
     )
