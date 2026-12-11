@@ -12,6 +12,8 @@ import streamlit as st
 from pydicom.pixels import apply_modality_lut
 from pydicom.uid import UID
 from firebase_service import get_db
+from ai.viewer_panel import show_processing_panel
+from processing_view import show_processing_history
 
 ROOT = Path(__file__).resolve().parent
 
@@ -290,3 +292,23 @@ def show_viewer(user):
     hist = pd.DataFrame({'강도': centers, '픽셀 수': counts})
     st.bar_chart(hist, x='강도', y='픽셀 수')
     st.caption('표시용 영상이 아닌 DICOM에서 읽은 현재 단면의 강도 분포입니다.')
+    st.divider()
+
+    st.subheader("영상처리 및 ROI 분석")
+
+    processing_record = show_processing_panel(
+        arr,
+        key=f"processing_{uid}_{index}",
+        pixel_spacing=ds.get("PixelSpacing")
+    )
+
+    st.divider()
+
+    show_processing_history(
+        user,
+        s,
+        ds,
+        arr,
+        processing_record,
+        key=f"history_{uid}_{index}"
+    )
