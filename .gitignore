@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# 의료영상 원본·중간 결과 (ADNI 약관상 재배포 금지, 개인정보) — 절대 커밋하지 않음
+/data/
+*.dcm
+*.nii
+*.nii.gz
