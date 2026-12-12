@@ -99,6 +99,45 @@ def is_stale(record: dict | None, current_digest: str | None) -> bool:
     return record["image_digest"] != current_digest
 
 
+# ---------- 이전 MRI와 비교 (순수 함수) ----------
+
+# 해마 위축 속도 문헌값 (Barnes 2009 메타분석): 정상 노인 약 1.4%/년, 알츠하이머 약 4.7%/년
+ATROPHY_RATE_REF = {"정상 노인": 1.4, "알츠하이머": 4.7}
+
+
+def prior_series(study: dict, studies: dict, series_list: list) -> list[dict]:
+    """같은 환자(익명 환자 코드)의 이전 MRI 시리즈. 검사 날짜가 더 이른 것만, 최근 검사부터."""
+    pid, date = study.get("patient_id"), str(study.get("study_date") or "")
+    if not pid or len(date) != 8:
+        return []
+    out = []
+    for s in series_list:
+        other = studies.get(s.get("study_uid"))
+        if not other or other.get("_id", s.get("study_uid")) == study.get("_id") or other.get("patient_id") != pid:
+            continue
+        d = str(other.get("study_date") or "")
+        if len(d) != 8 or not d.isdigit() or d >= date or str(s.get("modality", "MR")).upper() != "MR":
+            continue
+        out.append({**s, "study_date": d})
+    return sorted(out, key=lambda s: s["study_date"], reverse=True)
+
+
+def change_bins(comparison: dict, visible: bool) -> list[dict]:
+    """화면에 보낼 구간 목록. 판독 제출 전(visible=False)에는 '어디가 달라졌는지'만 주고
+    변화량 숫자는 빼서, 위치 안내는 하되 판단 값으로 판독의를 끌고 가지 않게 한다."""
+    rows = []
+    for side, label in (("right", "오른쪽"), ("left", "왼쪽")):
+        for b in comparison[side]["bins"]:
+            row = {"side": side, "side_label": label, "bin": b["bin"], "region": b["region"],
+                   "position_pct": b["position_pct"], "flagged": b["flagged"],
+                   "prior_y_mm": b["prior_y_mm"], "current_y_mm": b["current_y_mm"]}
+            if visible:
+                row.update(hippo_change_pct=b["hippo_change_pct"], horn_change_ml=b["horn_change_ml"],
+                           reasons=b["reasons"])
+            rows.append(row)
+    return rows
+
+
 # ---------- 판독 입력 (순수 함수) ----------
 
 def parse_dicom_age(value) -> int | None:

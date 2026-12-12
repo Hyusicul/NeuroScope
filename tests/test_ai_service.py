@@ -167,3 +167,33 @@ def test_build_reading_requires_every_item():
         svc.build_reading(partial, ZERO, 70, {})
     with pytest.raises(svc.AIServiceError, match="오른쪽"):
         svc.build_reading(ZERO, {}, 70, {})
+
+
+def _comparison():
+    def bins(flag):
+        return [{"bin": b, "position_pct": 4 + 8 * b, "region": "머리", "prior_y_mm": 1.0, "current_y_mm": 2.0,
+                 "hippo_change_pct": -30.0 if flag and b == 0 else -1.0, "horn_change_ml": 0.0,
+                 "flagged": flag and b == 0, "reasons": ["해마 감소"] if flag and b == 0 else []} for b in range(3)]
+    return {"left": {"bins": bins(True)}, "right": {"bins": bins(False)}, "n_bins": 3}
+
+
+def test_change_bins_hide_numbers_before_submission():
+    hidden = svc.change_bins(_comparison(), visible=False)
+    assert len(hidden) == 6 and sum(b["flagged"] for b in hidden) == 1
+    assert all("hippo_change_pct" not in b and "reasons" not in b for b in hidden)
+    shown = svc.change_bins(_comparison(), visible=True)
+    assert [b["hippo_change_pct"] for b in shown if b["flagged"]] == [-30.0]
+
+
+def test_prior_series_same_patient_earlier_only():
+    studies = {"s_now": {"_id": "s_now", "patient_id": "P1", "study_date": "20261210"},
+               "s_old": {"_id": "s_old", "patient_id": "P1", "study_date": "20231210"},
+               "s_older": {"_id": "s_older", "patient_id": "P1", "study_date": "20201210"},
+               "s_later": {"_id": "s_later", "patient_id": "P1", "study_date": "20270101"},
+               "s_other": {"_id": "s_other", "patient_id": "P2", "study_date": "20231210"},
+               "s_nodate": {"_id": "s_nodate", "patient_id": "P1", "study_date": ""}}
+    series = [{"series_uid": f"x_{k}", "study_uid": k, "modality": "MR"} for k in studies]
+    series.append({"series_uid": "ct", "study_uid": "s_old", "modality": "CT"})
+    got = svc.prior_series(studies["s_now"], studies, series)
+    assert [s["series_uid"] for s in got] == ["x_s_old", "x_s_older"]
+    assert svc.prior_series({"_id": "a", "patient_id": "P1", "study_date": ""}, studies, series) == []

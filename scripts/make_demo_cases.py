@@ -36,6 +36,14 @@ CASES = {
                         "desc": "SIMULATED ventricular enlargement (Evans)"},
     "ad_like": {"hippo_shrink": 0.4, "horn_grow_mm": 3, "vent_grow_mm": 5, "age": "080Y",
                 "desc": "SIMULATED hippocampal atrophy + ventricular enlargement"},
+    # 같은 환자의 1년 전(기준)·후(추적) 쌍: 이전 검사 비교 시연용. 왼쪽 해마 머리만 위축
+    "long_baseline": {"hippo_shrink": 0.0, "horn_grow_mm": 0, "vent_grow_mm": 0, "age": "077Y",
+                      "desc": "SIMULATED baseline (no change)", "patient": "DEMO-LONGITUDINAL",
+                      "study_date": "20231210"},
+    "long_followup": {"hippo_shrink": 0.7, "horn_grow_mm": 0, "vent_grow_mm": 0, "age": "078Y",
+                      "side": "left", "head_only": True,
+                      "desc": "SIMULATED follow-up: left hippocampal head atrophy", "patient": "DEMO-LONGITUDINAL",
+                      "study_date": "20261210"},
 }
 NOTICE = ("SIMULATED IMAGE for education/demo only. Derived from Zenodo 7213153 (CC BY 4.0) "
           "with artificial atrophy. Not a real patient. Not for diagnosis.")
@@ -105,6 +113,16 @@ def labels_on_grid(dss, seg_path: Path) -> np.ndarray:
     return out
 
 
+def anterior_axis(dss) -> tuple[int, int]:
+    """DICOM 격자(slice, row, col)에서 앞뒤 축과, 앞쪽으로 갈 때 번호가 줄면 +1·늘면 -1."""
+    iop = np.asarray(dss[0].ImageOrientationPatient, float)
+    normal = np.cross(iop[:3], iop[3:])
+    # LPS에서 y(+)는 뒤쪽. 각 격자 축 방향의 y 성분
+    ys = {0: normal[1], 1: iop[4], 2: iop[1]}
+    axis = max(ys, key=lambda a: abs(ys[a]))
+    return axis, (1 if ys[axis] > 0 else -1)
+
+
 # ---------- 가상 위축 ----------
 
 def csf_value(vol: np.ndarray, lab: np.ndarray) -> tuple[float, float]:
@@ -137,7 +155,8 @@ def _trilinear(vol: np.ndarray, pts: np.ndarray) -> np.ndarray:
     return out
 
 
-def shrink_hippocampus(vol: np.ndarray, lab: np.ndarray, strength: float):
+def shrink_hippocampus(vol: np.ndarray, lab: np.ndarray, strength: float,
+                       labels=HIPPO, head_only: tuple[int, int] | None = None):
     """좌우 해마를 각자 중심 쪽으로 부드럽게 줄이는 변형 (조직을 실제로 옮김).
 
     출력 x는 원본 c + (x - c)·(1 + strength·w(x))에서 값을 가져온다. w는 해마 모양에 맞춘 가우시안이라
@@ -147,10 +166,14 @@ def shrink_hippocampus(vol: np.ndarray, lab: np.ndarray, strength: float):
     if strength <= 0:
         return vol, lab
     src_vol, src_lab = vol.copy(), lab.copy()
-    for label in HIPPO:
+    for label in labels:
         pts = np.argwhere(lab == label).astype(np.float32)
         if len(pts) == 0:
             continue
+        if head_only is not None:      # (앞뒤 축, 앞쪽 부호): 해마 앞 1/3(머리)만 줄임
+            axis, sign = head_only
+            proj = sign * pts[:, axis]
+            pts = pts[proj <= np.percentile(proj, 100 / 3)]
         c = pts.mean(0)
         sd = pts.std(0) * 1.3 + 2.0
         lo = np.maximum(np.floor(c - 3 * sd).astype(int), 0)
@@ -169,11 +192,13 @@ def shrink_hippocampus(vol: np.ndarray, lab: np.ndarray, strength: float):
 def apply_case(vol, lab, spec, rng):
     csf_med, csf_sd = csf_value(vol, lab)
     orig_hip = np.isin(lab, HIPPO)
-    vol, lab = shrink_hippocampus(vol, lab, spec["hippo_shrink"])
+    side_labels = {"left": (17,), "right": (53,)}.get(spec.get("side"), HIPPO)
+    vol, lab = shrink_hippocampus(vol, lab, spec["hippo_shrink"], labels=side_labels,
+                                  head_only=spec.get("head_only"))
     # 해마가 줄어 빈 자리는 뇌척수액 (실제 위축처럼 측두각·맥락막 틈새가 넓어짐)
     change = orig_hip & ~np.isin(lab, HIPPO)
     if spec["horn_grow_mm"]:          # 측두각(측뇌실 아래뿔)을 백질 쪽으로 넓힘
-        horn = np.isin(lab, INF_LV)
+        horn = np.isin(lab, {"left": (5,), "right": (44,)}.get(spec.get("side"), INF_LV))
         change |= dilate(horn, spec["horn_grow_mm"], allowed=np.isin(lab, (2, 41)) | horn) & ~horn
     if spec["vent_grow_mm"]:
         vent = np.isin(lab, LAT_LV)
@@ -199,8 +224,11 @@ def write_case(dss, vol, name, spec, out_dir: Path):
         d.SOPInstanceUID = sop
         d.file_meta.MediaStorageSOPInstanceUID = sop
         d.StudyInstanceUID, d.SeriesInstanceUID = study_uid, series_uid
-        d.PatientName = f"DEMO^{name.upper()}"
-        d.PatientID = f"DEMO-{name.upper()}"
+        patient = spec.get("patient", f"DEMO-{name.upper()}")
+        d.PatientName = f"DEMO^{patient.removeprefix('DEMO-')}"
+        d.PatientID = patient
+        if spec.get("study_date"):
+            d.StudyDate = d.SeriesDate = d.AcquisitionDate = d.ContentDate = spec["study_date"]
         d.PatientAge = spec["age"]
         d.PatientBirthDate = ""
         d.InstitutionName = "NeuroScope demo"
@@ -226,11 +254,13 @@ def main() -> None:
     lab = labels_on_grid(dss, args.seg)
     print(f"원본 {vol.shape}, 해마 {np.isin(lab, HIPPO).sum()} 복셀, 측뇌실 {np.isin(lab, LAT_LV).sum()} 복셀")
     for i, name in enumerate(args.cases):
-        spec = CASES[name]
+        spec = dict(CASES[name])
+        if spec.get("head_only"):
+            spec["head_only"] = anterior_axis(dss)
         new, new_lab, change = apply_case(vol, lab, spec, np.random.default_rng(args.seed + i))
         dest, _, _ = write_case(dss, new, name, spec, args.out)
         ratio = np.isin(new_lab, HIPPO).sum() / np.isin(lab, HIPPO).sum()
-        print(f"{name}: 해마 {ratio:.0%}로 축소, 뇌척수액으로 바꾼 복셀 {int(change.sum())} → {dest}")
+        print(f"{name}: 해마 크기 원본의 {ratio:.0%}, 뇌척수액으로 바꾼 복셀 {int(change.sum())} → {dest}")
 
 
 if __name__ == "__main__":
