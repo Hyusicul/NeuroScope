@@ -260,17 +260,34 @@ def load_result(series_uid: str, db=None) -> dict | None:
     return snap.to_dict() if snap.exists else None
 
 
+def check_save_allowed(study: dict, series: dict, current_study: dict | None, user: dict) -> None:
+    """분석 결과를 저장해도 되는지 (순수 함수).
+
+    - 시리즈가 그 검사의 것인지 확인한다.
+    - 분석은 1분 넘게 걸리므로, 시작할 때가 아니라 저장 직전에 DB에서 다시 읽은 검사 상태(current_study)로
+      권한을 확인한다. 분석 중에 담당자가 바뀌거나, 영상이 추가돼 '접수'로 돌아가거나, 판독이 제출되면 저장하지 않는다.
+    """
+    study_uid = str(study.get("study_uid") or study.get("_id") or "")
+    if not study_uid or str(series.get("study_uid") or "") != study_uid:
+        raise AIServiceError("시리즈가 이 검사에 속하지 않습니다.")
+    if current_study is None:
+        raise AIServiceError("등록된 검사가 없습니다.")
+    if not can_run(current_study, user):
+        raise PermissionError("분석하는 동안 검사 상태나 담당자가 바뀌어 결과를 저장하지 않았습니다. 다시 확인하세요.")
+
+
 def save_result(study: dict, series: dict, user: dict, summary: dict, nifti_path: str,
                 image_digest: str | None = None, db=None) -> None:
-    if not can_run(study, user):
-        raise PermissionError("이 검사에서 AI 분석을 실행할 권한이 없습니다.")
     from firebase_admin import firestore
+    db = _db(db)
+    snap = db.collection("studies").document(_check_name(series.get("study_uid"))).get()
+    check_save_allowed(study, series, (snap.to_dict() or {}) if snap.exists else None, user)
     doc = {**deepcopy(summary), "study_uid": _check_name(series.get("study_uid")),
            "series_uid": _check_name(series.get("series_uid")), "nifti_path": str(nifti_path),
            "image_digest": image_digest, "file_count": series.get("file_count"),
            "run_by_uid": user["uid"], "run_by_role": user["role"],
            "created_at": firestore.SERVER_TIMESTAMP}
-    _db(db).collection(RESULTS).document(doc["series_uid"]).set(doc)
+    db.collection(RESULTS).document(doc["series_uid"]).set(doc)
 
 
 def reading_id(study_uid: str, series_uid: str) -> str:
@@ -301,6 +318,17 @@ def save_reading(study_uid: str, series_uid: str, user: dict, reading: dict, db=
                      "updated_at": firestore.SERVER_TIMESTAMP})
 
     commit(db.transaction())
+
+
+NO_READING_NOTICE = ("AI 분석 화면에 저장된 MTA 판독 입력이 없습니다. 입력 없이도 제출할 수 있지만, "
+                     "제출 뒤 '판독의 입력 vs AI' 비교표는 나오지 않습니다.")
+
+
+def has_reading(study_uid: str, db=None) -> bool:
+    """이 검사에 저장된 판독 입력(MTA)이 하나라도 있는지. 제출 화면의 안내에만 쓴다 (제출을 막지 않음)."""
+    from google.cloud.firestore_v1.base_query import FieldFilter
+    query = _db(db).collection(READINGS).where(filter=FieldFilter("study_uid", "==", _check_name(study_uid)))
+    return any(True for _ in query.limit(1).stream())
 
 
 def item_options() -> dict:
