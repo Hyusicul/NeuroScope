@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 import numpy as np
+from access_service import registered_series, can_save_processing
+from workflow_service import workflow_of
 
 READ_ROLES = ('registrar', 'reviewer', 'manager')
 WRITE_ROLES = ('reviewer', 'manager')
@@ -75,7 +77,8 @@ def build_record(user, identity, arr, panel_record):
     payload = {**identity, 'schema_version': 1, 'algorithm': rec['algorithm'],
                'record': rec, 'output_sha256': pixel_digest(result['output']),
                'numpy_version': np.__version__, 'opencv_version': cv2.__version__,
-               'actor_uid': user['uid'], 'actor_role': user['role']}
+               'actor_uid': user['uid'], 'actor_role': user['role'],
+               'actor_email': user.get('email') or ''}
     # Reject non-JSON / non-finite statistics instead of silently corrupting records.
     json.dumps(payload, allow_nan=False)
     return payload
@@ -90,16 +93,35 @@ def replay_record(user, saved, current, arr):
     return result, fresh, pixel_digest(result['output']) == saved['output_sha256']
 
 
+def processing_access(user, identity, db=None):
+    authorize(user)
+    if db is None:
+        from firebase_service import get_db
+        db = get_db()
+    study, _ = registered_series(db, identity['study_uid'], identity['series_uid'], user)
+    return can_save_processing(study, user)
+
+
 def save_record(user, identity, arr, panel_record, db=None):
-    # Authorization precedes database access and processing.
-    payload = build_record(user, identity, arr, panel_record)
+    authorize(user, write=True)
     from firebase_admin import firestore
     if db is None:
         from firebase_service import get_db
         db = get_db()
+    study, _ = registered_series(db, identity['study_uid'], identity['series_uid'], user, write=True)
+    revision = workflow_of(study)['revision']
+    payload = build_record(user, identity, arr, panel_record)
     payload['created_at'] = firestore.SERVER_TIMESTAMP
+    payload['workflow_revision'] = revision
     ref = db.collection('processing').document()
-    ref.set(payload)
+
+    @firestore.transactional
+    def commit(tx):
+        current, _ = registered_series(db, identity['study_uid'], identity['series_uid'], user, write=True, tx=tx)
+        if workflow_of(current)['revision'] != revision:
+            raise ValueError('검사 상태가 변경되었습니다. 다시 조회하세요.')
+        tx.set(ref, payload)
+    commit(db.transaction())
     return ref.id
 
 
@@ -109,6 +131,7 @@ def list_records(user, identity, db=None):
     if db is None:
         from firebase_service import get_db
         db = get_db()
+    registered_series(db, identity['study_uid'], identity['series_uid'], user)
     query = db.collection('processing').where(filter=FieldFilter('sop_uid', '==', identity['sop_uid']))
     rows = []
     for doc in query.stream():
@@ -118,4 +141,5 @@ def list_records(user, identity, db=None):
     def time_key(row):
         t = row.get('created_at')
         return t.timestamp() if hasattr(t, 'timestamp') else 0
+    registered_series(db, identity['study_uid'], identity['series_uid'], user)
     return sorted(rows, key=time_key, reverse=True)

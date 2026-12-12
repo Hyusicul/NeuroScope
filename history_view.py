@@ -80,5 +80,15 @@ def show_review_history(user):
             st.info('저장된 AI 분석 기록이 없습니다.')
         else:
             st.dataframe([{'시리즈 UID': r.get('series_uid'), '모델': r.get('model'), '실행 상태': r.get('status'),
+                           '실행자': r.get('run_by_uid'), '소요 시간(초)': r.get('inference_time_sec'),
+                           '영상 수': r.get('file_count'), '설정': str(r.get('synthseg_settings') or {}),
                            '시각': format_kst(r.get('updated_at') or r.get('created_at'))} for r in data['ai_records']], hide_index=True, width='stretch')
-            st.caption('실행 이력만 표시합니다. 최신 영상과 일치하는 정량 결과는 AI 분석 메뉴에서 확인하세요.')
+            st.caption('시리즈별 최근 실행 기록입니다. 재분석하면 이전 실행 기록을 대체합니다. 정량 결과는 AI 분석 메뉴에서 확인하세요.')
+
+        if data['ai_visible']:
+            st.subheader('시리즈별 최근 MTA 판독 입력')
+            st.caption('작성자와 저장 시각만 표시합니다. 재입력하면 이전 기록을 대체합니다.')
+            if data['readings']:
+                st.dataframe([{'시리즈 UID': r.get('series_uid'), '작성자': r.get('reviewer_email') or r.get('reviewer_uid'), '저장 시각': format_kst(r.get('updated_at'))} for r in data['readings']], hide_index=True, width='stretch')
+            else:
+                st.info('저장된 MTA 입력이 없습니다.')

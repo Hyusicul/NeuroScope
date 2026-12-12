@@ -12,6 +12,7 @@ import streamlit as st
 from pydicom.pixels import apply_modality_lut
 from pydicom.uid import UID
 from firebase_service import get_db
+from access_service import scoped_catalog, registered_series
 from ai.viewer_panel import show_processing_panel
 from processing_view import show_processing_history
 
@@ -29,9 +30,10 @@ def load_catalog():
     return collection('patients'), collection('studies'), collection('series')
 
 
-def catalog_or_error():
+def catalog_or_error(user=None):
     try:
-        return load_catalog()
+        catalog = load_catalog()
+        return scoped_catalog(*catalog, user) if user is not None else catalog
     except Exception as exc:
         st.error(f'Firestore 조회 실패: {type(exc).__name__}')
         return None
@@ -67,7 +69,7 @@ def show_dashboard(user):
     st.markdown('<div class="section-label">NEUROSCOPE / OVERVIEW</div>', unsafe_allow_html=True)
     st.title('대시보드')
     st.write('AI 기반 뇌 MRI 정량 분석 및 알츠하이머병 관련 분석 지원 시스템')
-    catalog = catalog_or_error()
+    catalog = catalog_or_error(user)
     if catalog is None:
         return
     patients, studies, series = catalog
@@ -101,7 +103,7 @@ def show_patients(user):
     st.caption('NEUROSCOPE / PATIENTS')
     st.title('환자 관리')
     st.write('등록된 교육용 환자, 검사, MRI 시리즈를 검색합니다.')
-    catalog = catalog_or_error()
+    catalog = catalog_or_error(user)
     if catalog is None:
         return
     patients, studies, series = catalog
@@ -126,7 +128,14 @@ def show_patients(user):
     choices = {s['series_uid']: s for s in filtered}
     uid = st.selectbox('조회할 MRI 시리즈', list(choices),
                        format_func=lambda u: series_label(choices[u]))
-    selected = choices[uid]
+    try:
+        _, selected = registered_series(get_db(), choices[uid]['study_uid'], uid, user)
+    except (ValueError, PermissionError) as exc:
+        st.error(str(exc))
+        return
+    except Exception as exc:
+        st.error(f'검사 조회 실패: {type(exc).__name__}')
+        return
     with st.expander('검사 상세 정보', expanded=True):
         st.write('환자 코드:', selected.get('patient_id'))
         st.write('검사 UID:', selected.get('study_uid'))
@@ -158,10 +167,24 @@ def series_directory(s):
 
 def ordered_headers(s):
     folder = series_directory(s)
-    entries = []
+    signature = []
     for path in sorted(folder.glob('*.dcm')):
         if not path.is_file() or not path.resolve().is_relative_to(folder):
             continue
+        info = path.stat()
+        signature.append((path.name, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return _ordered_headers_cached(str(folder), s['study_uid'], s['series_uid'], tuple(signature))
+
+
+@st.cache_data(max_entries=16, ttl=300, show_spinner=False)
+def _ordered_headers_cached(folder_path, study_uid, series_uid, signature):
+    folder = Path(folder_path)
+    s = {'study_uid': study_uid, 'series_uid': series_uid}
+    entries = []
+    for name, _, _, _ in signature:
+        path = folder / name
+        if not path.is_file() or not path.resolve().is_relative_to(folder):
+            raise ValueError('영상 파일이 변경되었습니다. 다시 조회하세요.')
         ds = pydicom.dcmread(path, stop_before_pixels=True)
         if str(ds.get('SeriesInstanceUID', '')) != s['series_uid'] or str(ds.get('StudyInstanceUID', '')) != s['study_uid']:
             raise ValueError('저장된 영상의 UID가 등록 정보와 다릅니다.')
@@ -225,7 +248,7 @@ def show_viewer(user):
     st.caption('NEUROSCOPE / VIEWER')
     st.title('MRI 뷰어')
     st.write('저장된 DICOM 원본을 불러와 촬영 단면을 확인합니다.')
-    catalog = catalog_or_error()
+    catalog = catalog_or_error(user)
     if catalog is None:
         return
     _, _, series = catalog
@@ -242,8 +265,9 @@ def show_viewer(user):
     uid = st.selectbox('MRI 시리즈', uids, key='viewer_series_uid', format_func=lambda u: series_label(choices[u]))
     s = choices[uid]
     try:
+        _, s = registered_series(get_db(), s['study_uid'], uid, user)
         entries, note = ordered_headers(s)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, PermissionError) as exc:
         st.error(str(exc))
         return
     except Exception as exc:
