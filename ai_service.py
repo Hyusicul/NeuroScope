@@ -17,11 +17,12 @@ from copy import deepcopy
 
 from ai.mta import ITEM_GRADES, MTA_ITEMS, MTAError, mta_assessment
 
+import workflow_service as _wf
+
 RESULTS = "ai_results"      # 문서 ID = series_uid
 READINGS = "ai_readings"    # 문서 ID = {study_uid}_{series_uid}
 
 RUN_STATUSES = ("qc_complete", "assigned", "reading")
-VISIBLE_STATUSES = ("submitted", "completed")
 
 # 정상압 수두증(NPH) 확인 목록: iNPH Radscale 등 판독 척도의 항목을 판독의가 직접 확인
 NPH_CHECKLIST = {
@@ -50,9 +51,8 @@ class AIServiceError(ValueError):
 # ---------- 업무 흐름 규칙 (순수 함수) ----------
 
 def workflow_of(study: dict) -> dict:
-    """PR #12 workflow_service.workflow_of와 같은 기본값 (그 모듈 없이도 동작하게 복사)."""
-    return {"status": "received", "revision": 0, "assignee_uid": None, "lock_owner": None,
-            **((study or {}).get("workflow") or {})}
+    """검사 업무 상태 (기본값은 workflow_service와 같음). study가 None이어도 동작."""
+    return _wf.workflow_of(study or {})
 
 
 def _is_assignee(study, user) -> bool:
@@ -77,12 +77,9 @@ def can_view_reading(study: dict, user: dict) -> bool:
 
 
 def ai_visible(study: dict, user: dict) -> bool:
-    """AI 정량 결과 공개 여부: 판독 제출 뒤, manager 또는 배정된 판독의."""
-    w = workflow_of(study)
-    # PR #12 workflow_service.ai_visible과 같은 규칙: 제출·완료 + 판독 요약이 있어야 공개
-    if w["status"] not in VISIBLE_STATUSES or not w.get("report"):
-        return False
-    return user.get("role") == "manager" or _is_assignee(study, user)
+    """AI 정량 결과 공개 여부. 규칙은 업무 흐름 모듈 하나에서만 관리한다
+    (판독 제출·완료 + 판독 요약 있음 + manager 또는 배정된 판독의)."""
+    return _wf.ai_visible(study or {}, user)
 
 
 # ---------- 영상 변경 감지 (순수 함수) ----------

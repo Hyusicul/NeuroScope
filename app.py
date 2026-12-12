@@ -11,6 +11,7 @@ from firebase_service import (
 
 from dicom_service import show_upload
 from ai_view import show_ai_analysis
+from workflow_view import show_workflow
 
 st.set_page_config(
     page_title="NeuroScope",
@@ -277,6 +278,8 @@ with st.sidebar:
 
         st.stop()
 
+    menus.insert(2, "검사 업무 관리")
+
     menu = st.radio(
         "메뉴",
         menus,
@@ -287,7 +290,7 @@ with st.sidebar:
 
     st.caption("SYSTEM")
 
-    st.markdown("NeuroScope v0.6")
+    st.markdown("NeuroScope v0.7")
 
     st.caption("Educational PACS")
 
@@ -320,6 +323,10 @@ elif menu == "영상 등록":
 
     show_upload(user)
 
+
+elif menu == "검사 업무 관리":
+
+    show_workflow(user)
 
 # ==========================================
 # MRI 뷰어
