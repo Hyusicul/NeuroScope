@@ -368,11 +368,8 @@ elif menu == "검사 비교":
 
 elif menu == "검토 이력":
 
-    st.caption("NEUROSCOPE / HISTORY")
-    st.title("검토 이력")
-    st.write("AI 분석 결과 및 사용자 검토 기록을 조회합니다.")
-
-    st.info("검토 이력 관리 기능 개발 예정")
+    from history_view import show_review_history
+    show_review_history(user)
 
 
 # ==========================================

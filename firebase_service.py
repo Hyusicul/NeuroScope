@@ -373,7 +373,7 @@ def show_login():
 
                     submitted = st.form_submit_button(
                         "로그인",
-                        use_container_width=True,
+                        width="stretch",
                         type="primary"
                     )
 
@@ -504,7 +504,7 @@ def show_login():
                     signup_submitted = (
                         st.form_submit_button(
                             "회원가입",
-                            use_container_width=True,
+                            width="stretch",
                             type="primary"
                         )
                     )
@@ -608,7 +608,7 @@ def show_login():
                     reset_submitted = (
                         st.form_submit_button(
                             "재설정 메일 보내기",
-                            use_container_width=True,
+                            width="stretch",
                             type="primary"
                         )
                     )
