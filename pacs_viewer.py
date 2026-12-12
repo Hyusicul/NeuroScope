@@ -82,7 +82,7 @@ def show_dashboard(user):
         st.subheader('최근 등록 영상')
         if series:
             recent = sorted(series, key=time_key, reverse=True)[:5]
-            st.dataframe(series_table(recent, studies), hide_index=True, use_container_width=True)
+            st.dataframe(series_table(recent, studies), hide_index=True, width="stretch")
         else:
             st.markdown('<div class="empty-panel"><div class="empty-icon">▣</div>등록된 의료영상이 없습니다.</div>', unsafe_allow_html=True)
     with right:
@@ -122,7 +122,7 @@ def show_patients(user):
     if not filtered:
         st.info('검색 조건에 맞는 등록 영상이 없습니다.')
         return
-    st.dataframe(series_table(filtered, studies), hide_index=True, use_container_width=True)
+    st.dataframe(series_table(filtered, studies), hide_index=True, width="stretch")
     choices = {s['series_uid']: s for s in filtered}
     uid = st.selectbox('조회할 MRI 시리즈', list(choices),
                        format_func=lambda u: series_label(choices[u]))
@@ -133,7 +133,7 @@ def show_patients(user):
         st.write('시리즈 UID:', uid)
         st.write('픽셀 간격 (mm):', selected.get('pixel_spacing_mm', []))
         st.write('데이터 출처:', selected.get('source', ''))
-    if st.button('MRI 뷰어에 선택한 검사 전달', type='primary', use_container_width=True):
+    if st.button('MRI 뷰어에 선택한 검사 전달', type='primary', width="stretch"):
         st.session_state['viewer_preselected_uid'] = uid
         st.success('선택했습니다. 왼쪽 메뉴에서 MRI 뷰어를 누르세요.')
 
@@ -285,7 +285,7 @@ def show_viewer(user):
         st.image(image, caption=f'원본 촬영 단면 {index+1} / {len(entries)}', width=display_width, clamp=True)
     with st.expander('DICOM 메타데이터', expanded=True):
         rows = [('환자 코드', s.get('patient_id', '')), ('검사 UID', s['study_uid']), ('시리즈 UID', uid), ('SOP UID', ds.get('SOPInstanceUID', '')), ('Instance Number', ds.get('InstanceNumber', '')), ('해상도', f'{arr.shape[0]} × {arr.shape[1]}'), ('픽셀 간격 (mm)', ds.get('PixelSpacing', '미기재')), ('단면 두께 (mm)', ds.get('SliceThickness', '미기재')), ('환자 공간 위치', ds.get('ImagePositionPatient', '미기재')), ('촬영 방향', ds.get('ImageOrientationPatient', '미기재')), ('데이터 출처', s.get('source', ''))]
-        st.dataframe(pd.DataFrame([{'항목': k, '값': str(v)} for k,v in rows]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame([{'항목': k, '값': str(v)} for k,v in rows]), hide_index=True, width="stretch")
     st.subheader('픽셀 강도 분포')
     counts, edges = np.histogram(arr, bins=40)
     centers = (edges[:-1] + edges[1:]) / 2
