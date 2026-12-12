@@ -16,15 +16,26 @@ STATUS_LABELS = {"received": "접수", "qc_complete": "점검 완료", "assigned
 
 
 def coronal_image(nifti_path: str, world_ap_mm: float) -> np.ndarray:
-    """NIfTI에서 앞뒤 좌표 world_ap_mm를 지나는 관상면 (위가 머리 위, 영상 왼쪽이 환자 오른쪽)."""
+    """NIfTI에서 앞뒤 좌표 world_ap_mm를 지나는 관상면 (위가 머리 위, 영상 왼쪽이 환자 오른쪽).
+
+    화면이 다시 그려질 때마다 NIfTI 전체(수십 MB)를 다시 읽지 않도록 결과 단면을 캐시한다.
+    같은 경로에 다시 분석한 결과가 덮어써지면 수정 시각이 바뀌어 새로 읽는다.
+    """
+    p = Path(nifti_path)
+    return _coronal_cached(str(p), p.stat().st_mtime_ns, round(float(world_ap_mm), 2))
+
+
+@st.cache_data(max_entries=32, show_spinner=False)
+def _coronal_cached(nifti_path: str, mtime_ns: int, world_ap_mm: float) -> np.ndarray:
+    # mtime_ns는 캐시 키로만 쓴다. 이름이 '_'로 시작하면 st.cache_data가 키에서 빼므로 주의.
     import nibabel as nib
     img = nib.as_closest_canonical(nib.load(nifti_path))
-    data = np.asarray(img.dataobj, dtype=np.float32)
     inv = np.linalg.inv(img.affine)
-    center = img.affine @ np.array([*(np.array(data.shape[:3]) / 2), 1.0])
+    shape = np.array(img.shape[:3])
+    center = img.affine @ np.array([*(shape / 2), 1.0])
     j = int(round((inv @ np.array([center[0], world_ap_mm, center[2], 1.0]))[1]))
-    j = min(max(j, 0), data.shape[1] - 1)
-    sl = data[:, j, :].T[::-1, ::-1]           # 위 = superior, 영상 왼쪽 = 환자 오른쪽 (영상의학 표시 관례)
+    j = min(max(j, 0), int(shape[1]) - 1)
+    sl = np.asarray(img.dataobj[:, j, :], dtype=np.float32).T[::-1, ::-1]   # 필요한 단면만 읽음
     lo, hi = np.percentile(sl, (1, 99.5))
     return (np.clip((sl - lo) / max(hi - lo, 1e-6), 0, 1) * 255).astype(np.uint8)
 
@@ -45,11 +56,19 @@ def _current_digest(series):
         return None
 
 
+ANALYSIS_LOCK = ROOT / "data" / "ai" / ".analysis.lock"
+
+
 def _run_analysis(study, series, user, digest):
     from ai.inference import analyze_dicom
+    from ai.run_lock import AnalysisBusy, exclusive
     out_dir = ROOT / "data" / "ai" / series["series_uid"]
-    with st.spinner("AI 분석 중입니다 (1분 정도 걸립니다)..."):
-        result = analyze_dicom(series_directory(series), out_dir)
+    try:
+        # 서버 메모리(4 GB)에서 SynthSeg가 동시에 두 개 돌지 않게 한 번에 하나만 실행
+        with exclusive(ANALYSIS_LOCK), st.spinner("AI 분석 중입니다 (1분 정도 걸립니다)..."):
+            result = analyze_dicom(series_directory(series), out_dir)
+    except AnalysisBusy as e:
+        raise svc.AIServiceError(str(e)) from None
     summary = svc.summarize_result(result)
     svc.save_result(study, series, user, summary, result.get("nifti_path", ""), image_digest=digest)
     return summary
