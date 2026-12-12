@@ -77,3 +77,10 @@ def test_evans_slice_on_oblique_reference(tmp_path):
     k = nib.affines.apply_affine(np.linalg.inv(aff), mid)[2]
     assert r["slice"]["axis"] == 2 and r["slice"]["slice_index"] == int(np.rint(k))
     assert r["slice"]["tilt_deg"] == pytest.approx(15, abs=0.1) and r["slice"]["oblique"] is True
+
+
+def test_evans_interpretation_does_not_claim_hydrocephalus(tmp_path):
+    from ai.evans import EVANS_NOTE_ABOVE, EVANS_NOTE_NORMAL
+    r = evans_index(_seg(tmp_path))
+    assert r["interpretation"] == (EVANS_NOTE_ABOVE if r["above_cutoff"] else EVANS_NOTE_NORMAL)
+    assert "위축" in EVANS_NOTE_ABOVE and "구별할 수 없습니다" in EVANS_NOTE_ABOVE
