@@ -190,13 +190,13 @@ def _change_bar(bins, visible, key):
         return None
 
 
-def _show_longitudinal(study, series, studies, series_list, result, digest, visible):
+def _show_longitudinal(study, series, studies, series_list, result, digest, visible, user):
     """이전 MRI와 비교: 달라진 해마 구간을 바로 찾아가게 한다 (판독 전에는 위치만, 수치는 제출 뒤)."""
     uid = series["series_uid"]
     if not result or result.get("status") != "success" or svc.is_stale(result, digest):
         st.info("현재 검사의 AI 분석이 끝나면 이전 MRI와 비교할 수 있습니다.")
         return
-    priors = svc.prior_series(study, studies, series_list)
+    priors = svc.prior_series(study, studies, series_list, user)
     if not priors:
         st.info("이 환자의 이전 MRI가 없습니다.")
         return
@@ -204,6 +204,10 @@ def _show_longitudinal(study, series, studies, series_list, result, digest, visi
     prior = priors[0] if len(priors) == 1 else st.selectbox(
         "비교할 이전 검사", priors, key=f"prior_{uid}",
         format_func=lambda s: f"{format_date(s['study_date'])} · {series_label(s)}")
+    if not svc.can_view_prior(study, studies.get(prior["study_uid"]) or {}, user):   # 선택값도 다시 확인
+        st.error("이 이전 검사를 열람할 권한이 없습니다.")
+        return
+    st.caption("이전 검사는 비교용 읽기 전용입니다. 이전 검사의 판독·AI 결과는 여기서 바꿀 수 없습니다.")
     try:
         prior_result = svc.load_result(prior["series_uid"])
     except Exception as e:  # noqa: BLE001
@@ -335,7 +339,7 @@ def show_ai_analysis(user):
         st.error(f"AI 분석 실패: {result.get('message')}")
 
     st.subheader("② 이전 MRI와 비교")
-    _show_longitudinal(study, series, studies, series_list, result, digest, svc.ai_visible(study, user))
+    _show_longitudinal(study, series, studies, series_list, result, digest, svc.ai_visible(study, user), user)
 
     st.subheader("③ 판독의 입력")
     if svc.can_edit_reading(study, user):

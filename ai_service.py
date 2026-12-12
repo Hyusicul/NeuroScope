@@ -105,20 +105,30 @@ def is_stale(record: dict | None, current_digest: str | None) -> bool:
 ATROPHY_RATE_REF = {"정상 노인": 1.4, "알츠하이머": 4.7}
 
 
-def prior_series(study: dict, studies: dict, series_list: list) -> list[dict]:
-    """같은 환자(익명 환자 코드)의 이전 MRI 시리즈. 검사 날짜가 더 이른 것만, 최근 검사부터."""
-    pid, date = study.get("patient_id"), str(study.get("study_date") or "")
-    if not pid or len(date) != 8:
-        return []
+def can_view_prior(current: dict, prior: dict, user: dict) -> bool:
+    """이전 검사를 비교용으로 열람해도 되는지 (#23 리뷰 조건).
+
+    - 현재 검사의 manager 또는 배정된 판독의만
+    - 같은 환자(익명 환자 코드가 비어 있지 않고 같음)의, 현재 검사보다 이른 다른 검사만
+    - 열람만 허용한다. 이전 검사의 판독 입력·AI 결과·상태는 이 화면에서 바꾸지 않는다 (저장 함수는
+      모두 그 검사 자체의 권한을 따로 확인한다).
+    """
+    if not user.get("uid") or not (user.get("role") == "manager" or _is_assignee(current, user)):
+        return False
+    pid, now, then = current.get("patient_id"), str(current.get("study_date") or ""), str(prior.get("study_date") or "")
+    if not pid or prior.get("patient_id") != pid or not prior.get("_id") or prior.get("_id") == current.get("_id"):
+        return False
+    return len(now) == len(then) == 8 and now.isdigit() and then.isdigit() and then < now
+
+
+def prior_series(study: dict, studies: dict, series_list: list, user: dict) -> list[dict]:
+    """열람이 허용된 같은 환자의 이전 MRI 시리즈. 최근 검사부터."""
     out = []
     for s in series_list:
         other = studies.get(s.get("study_uid"))
-        if not other or other.get("_id", s.get("study_uid")) == study.get("_id") or other.get("patient_id") != pid:
+        if not other or str(s.get("modality", "MR")).upper() != "MR" or not can_view_prior(study, other, user):
             continue
-        d = str(other.get("study_date") or "")
-        if len(d) != 8 or not d.isdigit() or d >= date or str(s.get("modality", "MR")).upper() != "MR":
-            continue
-        out.append({**s, "study_date": d})
+        out.append({**s, "study_date": str(other["study_date"])})
     return sorted(out, key=lambda s: s["study_date"], reverse=True)
 
 

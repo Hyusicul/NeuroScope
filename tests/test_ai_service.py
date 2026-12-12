@@ -185,18 +185,45 @@ def test_change_bins_hide_numbers_before_submission():
     assert [b["hippo_change_pct"] for b in shown if b["flagged"]] == [-30.0]
 
 
+def _long_studies():
+    wf = {"status": "reading", "revision": 3, "assignee_uid": "r1", "lock_owner": "r1", "report": None}
+    return {"s_now": {"_id": "s_now", "patient_id": "P1", "study_date": "20261210", "workflow": wf},
+            "s_old": {"_id": "s_old", "patient_id": "P1", "study_date": "20231210"},
+            "s_older": {"_id": "s_older", "patient_id": "P1", "study_date": "20201210"},
+            "s_later": {"_id": "s_later", "patient_id": "P1", "study_date": "20270101"},
+            "s_other": {"_id": "s_other", "patient_id": "P2", "study_date": "20231210"},
+            "s_nodate": {"_id": "s_nodate", "patient_id": "P1", "study_date": ""}}
+
+
 def test_prior_series_same_patient_earlier_only():
-    studies = {"s_now": {"_id": "s_now", "patient_id": "P1", "study_date": "20261210"},
-               "s_old": {"_id": "s_old", "patient_id": "P1", "study_date": "20231210"},
-               "s_older": {"_id": "s_older", "patient_id": "P1", "study_date": "20201210"},
-               "s_later": {"_id": "s_later", "patient_id": "P1", "study_date": "20270101"},
-               "s_other": {"_id": "s_other", "patient_id": "P2", "study_date": "20231210"},
-               "s_nodate": {"_id": "s_nodate", "patient_id": "P1", "study_date": ""}}
+    studies = _long_studies()
     series = [{"series_uid": f"x_{k}", "study_uid": k, "modality": "MR"} for k in studies]
     series.append({"series_uid": "ct", "study_uid": "s_old", "modality": "CT"})
-    got = svc.prior_series(studies["s_now"], studies, series)
+    got = svc.prior_series(studies["s_now"], studies, series, {"uid": "r1", "role": "reviewer"})
     assert [s["series_uid"] for s in got] == ["x_s_old", "x_s_older"]
-    assert svc.prior_series({"_id": "a", "patient_id": "P1", "study_date": ""}, studies, series) == []
+    assert svc.prior_series({"_id": "a", "patient_id": "P1", "study_date": ""}, studies, series,
+                            {"uid": "m1", "role": "manager"}) == []
+
+
+@pytest.mark.parametrize("user, ok", [({"uid": "r1", "role": "reviewer"}, True),    # 현재 검사 담당 판독의
+                                      ({"uid": "m1", "role": "manager"}, True),
+                                      ({"uid": "r2", "role": "reviewer"}, False),   # 다른 판독의
+                                      ({"uid": "g1", "role": "registrar"}, False),
+                                      ({"role": "manager"}, False)])
+def test_prior_view_only_for_current_assignee_or_manager(user, ok):
+    studies = _long_studies()
+    assert svc.can_view_prior(studies["s_now"], studies["s_old"], user) is ok
+
+
+def test_prior_view_blocks_other_patient_and_bad_ids():
+    studies = _long_studies()
+    r1 = {"uid": "r1", "role": "reviewer"}
+    now = studies["s_now"]
+    assert not svc.can_view_prior(now, studies["s_other"], r1)                 # 다른 환자
+    assert not svc.can_view_prior(now, studies["s_later"], r1)                 # 더 나중 검사
+    assert not svc.can_view_prior(now, now, r1)                                # 자기 자신
+    assert not svc.can_view_prior({**now, "patient_id": ""}, {**studies["s_old"], "patient_id": ""}, r1)  # 환자 코드 없음
+
 
 # ---------- 저장 직전 재확인 (#21 리뷰) ----------
 ST, SE = "1.2.3.4", "1.2.3.4.5"
