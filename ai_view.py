@@ -173,7 +173,8 @@ def _seg_path(series_uid: str) -> Path:
 
 
 @st.cache_data(max_entries=16, show_spinner=False)
-def _compare_cached(prior_seg: str, current_seg: str, _mtimes: tuple, prior_date: str, current_date: str):
+def _compare_cached(prior_seg: str, current_seg: str, mtimes: tuple, prior_date: str, current_date: str):
+    # mtimes는 캐시 키로만 쓴다 (다시 분석해 분할 파일이 바뀌면 새로 계산). 이름이 '_'로 시작하면 키에서 빠짐.
     from ai.longitudinal import compare_scans
     return compare_scans(prior_seg, current_seg, prior_date, current_date)
 
