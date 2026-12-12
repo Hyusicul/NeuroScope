@@ -125,3 +125,21 @@ def test_bad_crop_rejected(tmp_path, monkeypatch, value):
     (tmp_path / "t1.nii.gz").write_bytes(b"")
     with pytest.raises(SynthSegError, match="SYNTHSEG_CROP"):
         run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")
+
+
+@pytest.mark.parametrize("value,fast", [("1", True), ("TRUE", True), ("on", True), ("0", False), ("false", False), ("No", False)])
+def test_fast_flag_values(tmp_path, monkeypatch, value, fast):
+    monkeypatch.delenv("SYNTHSEG_CROP", raising=False)
+    monkeypatch.setenv("SYNTHSEG_FAST", value)
+    assert ("--fast" in _capture_cmd(tmp_path, monkeypatch)) is fast
+
+
+@pytest.mark.parametrize("value", ["abc", "2", "", "fast"])
+def test_bad_fast_rejected(tmp_path, monkeypatch, value):
+    monkeypatch.delenv("SYNTHSEG_CROP", raising=False)
+    monkeypatch.setenv("SYNTHSEG_FAST", value)
+    monkeypatch.setenv("SYNTHSEG_DIR", str(tmp_path))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(tmp_path))
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    with pytest.raises(SynthSegError, match="SYNTHSEG_FAST"):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")
