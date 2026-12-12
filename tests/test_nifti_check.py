@@ -141,7 +141,7 @@ def test_analyze_mri_keeps_volumes_when_mta_and_evans_fail(tmp_path, monkeypatch
     seg = _save(tmp_path / "seg.nii.gz", np.zeros((40, 40, 40), np.int16))   # 해마·뇌실 없음
     monkeypatch.setattr(inference, "run_synthseg", lambda *a, **k: SimpleNamespace(
         model="SynthSeg 1.0", segmentation_path=seg, volumes_ml={"hippocampus_left": 4.0},
-        inference_time_sec=1.0))
+        inference_time_sec=1.0, settings={"crop": 160, "fast": True, "threads": 4}))
 
     def singular(*a, **k):
         raise np.linalg.LinAlgError("Singular matrix")
