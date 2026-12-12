@@ -197,3 +197,72 @@ def test_prior_series_same_patient_earlier_only():
     got = svc.prior_series(studies["s_now"], studies, series)
     assert [s["series_uid"] for s in got] == ["x_s_old", "x_s_older"]
     assert svc.prior_series({"_id": "a", "patient_id": "P1", "study_date": ""}, studies, series) == []
+
+# ---------- 저장 직전 재확인 (#21 리뷰) ----------
+ST, SE = "1.2.3.4", "1.2.3.4.5"
+MANAGER = {"uid": "m1", "role": "manager"}
+REVIEWER = {"uid": "r1", "role": "reviewer"}
+
+
+def test_save_allowed_when_state_unchanged():
+    page = {**study("assigned"), "study_uid": ST}
+    svc.check_save_allowed(page, {"study_uid": ST, "series_uid": SE}, study("assigned"), REVIEWER)
+
+
+def test_save_rejects_series_of_other_study():
+    page = {**study("assigned"), "study_uid": ST}
+    with pytest.raises(svc.AIServiceError):
+        svc.check_save_allowed(page, {"study_uid": "9.9.9", "series_uid": SE}, study("assigned"), MANAGER)
+
+
+def test_save_rejects_missing_study():
+    page = {**study("assigned"), "study_uid": ST}
+    with pytest.raises(svc.AIServiceError):
+        svc.check_save_allowed(page, {"study_uid": ST, "series_uid": SE}, None, MANAGER)
+
+
+@pytest.mark.parametrize("now", [study("assigned", assignee="r2"),   # 분석 중 담당자 변경
+                                 study("received"),                  # 분석 중 영상 추가 → 재점검
+                                 study("submitted")])                # 분석 중 판독 제출
+def test_save_rejected_when_state_changed_during_analysis(now):
+    page = {**study("assigned"), "study_uid": ST}
+    with pytest.raises(PermissionError):
+        svc.check_save_allowed(page, {"study_uid": ST, "series_uid": SE}, now, REVIEWER)
+
+
+class _Snap:
+    def __init__(self, doc): self._doc = doc
+    @property
+    def exists(self): return self._doc is not None
+    def to_dict(self): return dict(self._doc)
+
+
+class _FakeDB:
+    """save_result·has_reading에 필요한 만큼만 흉내 낸 Firestore."""
+    def __init__(self, data): self.data = data
+    def collection(self, name): self._col = self.data.setdefault(name, {}); return self
+    def document(self, doc_id): self._id = doc_id; return self
+    def get(self): return _Snap(self._col.get(self._id))
+    def set(self, doc): self._col[self._id] = doc
+    def where(self, filter): self._filter = filter; return self
+    def limit(self, n): return self
+    def stream(self):
+        f = self._filter
+        return (_Snap(d) for d in self._col.values() if d.get(f.field_path) == f.value)
+
+
+def test_save_result_rereads_study_from_db():
+    db = _FakeDB({"studies": {ST: study("received")}})
+    page = {**study("assigned"), "study_uid": ST}
+    with pytest.raises(PermissionError):
+        svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
+    assert SE not in db.data.get(svc.RESULTS, {})
+    db.data["studies"][ST] = study("assigned")
+    svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
+    assert db.data[svc.RESULTS][SE]["study_uid"] == ST
+
+
+def test_has_reading_only_for_that_study():
+    db = _FakeDB({svc.READINGS: {f"{ST}_{SE}": {"study_uid": ST}}})
+    assert svc.has_reading(ST, db=db)
+    assert not svc.has_reading("1.2.3.9", db=db)
