@@ -278,9 +278,9 @@ def show_upload(user):
         {"항목": "시리즈 UID", "값": series["series_uid"]},
         {"항목": "픽셀 간격 (mm)", "값": str(series["pixel_spacing_mm"])},
         {"항목": "데이터 출처", "값": source},
-    ]), hide_index=True, use_container_width=True)
+    ]), hide_index=True, width="stretch")
 
-    if st.button("검사 정보 및 영상 저장", type="primary", use_container_width=True):
+    if st.button("검사 정보 및 영상 저장", type="primary", width="stretch"):
         try:
             with st.spinner("DICOM 원본 및 검사 정보를 저장하는 중..."):
                 added, count = save_series(patient, study, series, records, user)
