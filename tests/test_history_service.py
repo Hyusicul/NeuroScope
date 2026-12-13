@@ -108,3 +108,25 @@ def test_revision_change_rejected(fake_query, monkeypatch):
         return result
     monkeypatch.setattr(h, '_authorized_study', changed)
     with pytest.raises(ValueError, match='변경'): h.load_history('1', REVIEWER, db)
+
+
+
+def test_recent_execution_and_reading_metadata(fake_query):
+    db = DB(STUDY)
+    db.data['ai_results']['a'].update(run_by_uid='m', inference_time_sec=12.5, file_count=156,
+                                     synthseg_settings={'crop':160,'fast':True,'path':'private'})
+    db.data['ai_readings'] = {'r':{'study_uid':'1','series_uid':'1.2.4','reviewer_uid':'r','memo':'private','left':{'secret':1}},
+                              'foreign':{'study_uid':'2','reviewer_uid':'x'}}
+    data = h.load_history('1', REVIEWER, db)
+    assert data['ai_records'][0]['inference_time_sec'] == 12.5
+    assert data['ai_records'][0]['synthseg_settings'] == {'crop':160,'fast':True}
+    assert len(data['readings']) == 1
+    assert data['readings'][0]['reviewer_uid'] == 'r'
+    assert 'memo' not in data['readings'][0] and 'left' not in data['readings'][0]
+
+
+def test_reading_metadata_hidden_before_submission(fake_query):
+    db = DB({'workflow':{'status':'reading','assignee_uid':'r','revision':1}})
+    data = h.load_history('1', REVIEWER, db)
+    assert data['readings'] == []
+    assert 'ai_readings' not in db.calls

@@ -108,9 +108,15 @@ def load_history(study_uid, user, db=None):
     # remains responsible for validating image digests and showing fresh results.
     visible = ai_visible(study, user)
     ai_records = []
+    readings = []
     if visible:
         for row in _rows(db, 'ai_results', study_uid):
-            ai_records.append({k: row.get(k) for k in ('id', 'series_uid', 'status', 'model', 'created_at', 'updated_at')})
+            record = {k: row.get(k) for k in ('id', 'series_uid', 'status', 'model', 'created_at', 'updated_at', 'run_by_uid', 'inference_time_sec', 'file_count')}
+            settings = row.get('synthseg_settings') or {}
+            record['synthseg_settings'] = {k: settings[k] for k in ('crop', 'fast', 'threads') if k in settings} if isinstance(settings, dict) else {}
+            ai_records.append(record)
+        for row in _rows(db, 'ai_readings', study_uid):
+            readings.append({k: row.get(k) for k in ('series_uid', 'reviewer_uid', 'reviewer_email', 'updated_at')})
     # Re-check the live assignment and revision before returning details.
     latest = _authorized_study(db, study_uid, user)
     current = workflow_of(latest)
@@ -119,4 +125,5 @@ def load_history(study_uid, user, db=None):
     visible = visible and ai_visible(latest, user)
     return {'study_uid': study_uid, 'patient_id': latest.get('patient_id', ''),
             'status': current['status'], 'events': events, 'processing': processing,
-            'ai_visible': visible, 'ai_records': ai_records if visible else []}
+            'ai_visible': visible, 'ai_records': ai_records if visible else [],
+            'readings': readings if visible else []}
