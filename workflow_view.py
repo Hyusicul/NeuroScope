@@ -7,6 +7,16 @@ from workflow_service import (ACTION_LABELS, STATUS_LABELS, REASON_REQUIRED,
                               WorkflowError, apply_transition, available_actions, workflow_of)
 
 
+def _ai_reading_notice(study_uid, db):
+    """MTA 판독 입력이 없으면 안내만 한다. AI 실패나 분석 대상이 아닌 영상 때문에 판독 제출이 막히면 안 된다."""
+    try:
+        import ai_service
+        if not ai_service.has_reading(study_uid, db):
+            st.info(ai_service.NO_READING_NOTICE)
+    except Exception:
+        pass
+
+
 def show_workflow(user):
     require_role(user, 'registrar', 'reviewer', 'manager')
     st.title('검사 업무 관리')
@@ -57,6 +67,8 @@ def show_workflow(user):
                 return
             assignee = st.selectbox('판독 담당자', list(reviewers),
                                     format_func=lambda u: reviewers[u].get('name') or reviewers[u].get('email') or u)
+        if action == 'submit':
+            _ai_reading_notice(uid, db)
         with st.form(f'workflow_{uid}_{w["revision"]}_{action}'):
             reason = st.text_area('변경 사유' + (' (필수)' if action in REASON_REQUIRED else ''), max_chars=1000)
             report = st.text_area('판독 요약 (필수)', max_chars=10000) if action == 'submit' else ''
