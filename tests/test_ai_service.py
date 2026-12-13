@@ -208,29 +208,93 @@ class _Snap:
     def to_dict(self): return dict(self._doc)
 
 
-class _FakeDB:
-    """save_result·has_reading에 필요한 만큼만 흉내 낸 Firestore."""
-    def __init__(self, data): self.data = data
-    def collection(self, name): self._col = self.data.setdefault(name, {}); return self
-    def document(self, doc_id): self._id = doc_id; return self
-    def get(self): return _Snap(self._col.get(self._id))
-    def set(self, doc): self._col[self._id] = doc
-    def where(self, filter): self._filter = filter; return self
+class _Ref:
+    def __init__(self, db, col, doc_id): self.db, self.col, self.id = db, col, doc_id
+    def get(self, transaction=None):
+        if transaction is not None:
+            transaction.reads.append((self.col, self.id))
+        return _Snap(self.db.data.get(self.col, {}).get(self.id))
+    def set(self, doc): self.db.data.setdefault(self.col, {})[self.id] = doc
+
+
+class _Query:
+    def __init__(self, docs, f): self.docs, self.f = docs, f
     def limit(self, n): return self
-    def stream(self):
-        f = self._filter
-        return (_Snap(d) for d in self._col.values() if d.get(f.field_path) == f.value)
+    def stream(self): return (_Snap(d) for d in self.docs.values() if d.get(self.f.field_path) == self.f.value)
 
 
-def test_save_result_rereads_study_from_db():
-    db = _FakeDB({"studies": {ST: study("received")}})
+class _Col:
+    def __init__(self, db, name): self.db, self.name = db, name
+    def document(self, doc_id): return _Ref(self.db, self.name, doc_id)
+    def where(self, filter): return _Query(self.db.data.get(self.name, {}), filter)
+
+
+class _Tx:
+    def __init__(self): self.reads, self.writes = [], []
+    def set(self, ref, doc): self.writes.append((ref.col, ref.id)); ref.set(doc)
+
+
+class _FakeDB:
+    """save_result·save_reading·has_reading에 필요한 만큼만 흉내 낸 Firestore (트랜잭션 포함)."""
+    def __init__(self, data): self.data, self.txs = data, []
+    def collection(self, name): return _Col(self, name)
+    def transaction(self): self.txs.append(_Tx()); return self.txs[-1]
+
+
+@pytest.fixture
+def no_tx_retry(monkeypatch):
+    """firestore.transactional을 '한 번 실행'으로 바꿔 트랜잭션 안의 읽기·쓰기를 검사한다."""
+    from firebase_admin import firestore
+    monkeypatch.setattr(firestore, "transactional", lambda fn: fn)
+
+
+def _db_with(study_doc, series_study=ST):
+    data = {"studies": {ST: study_doc}}
+    if series_study is not None:
+        data["series"] = {SE: {"study_uid": series_study}}
+    return _FakeDB(data)
+
+
+def test_save_result_checks_and_writes_in_one_transaction(no_tx_retry):
+    db = _db_with(study("assigned"))
+    page = {**study("assigned"), "study_uid": ST}
+    svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
+    tx = db.txs[-1]
+    assert ("studies", ST) in tx.reads and ("series", SE) in tx.reads
+    assert tx.writes == [(svc.RESULTS, SE)]
+    assert db.data[svc.RESULTS][SE]["study_uid"] == ST
+
+
+def test_save_result_rejects_state_change_during_analysis(no_tx_retry):
+    db = _db_with(study("received"))               # 분석 중 영상 추가 → 재점검
     page = {**study("assigned"), "study_uid": ST}
     with pytest.raises(PermissionError):
         svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
     assert SE not in db.data.get(svc.RESULTS, {})
-    db.data["studies"][ST] = study("assigned")
-    svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
-    assert db.data[svc.RESULTS][SE]["study_uid"] == ST
+
+
+@pytest.mark.parametrize("series_study", [None, "9.9.9"])   # 시리즈 없음 / DB상 다른 검사의 시리즈
+def test_save_result_checks_series_link_in_db(no_tx_retry, series_study):
+    db = _db_with(study("assigned"), series_study)
+    page = {**study("assigned"), "study_uid": ST}
+    with pytest.raises(svc.AIServiceError):
+        svc.save_result(page, {"study_uid": ST, "series_uid": SE}, MANAGER, summary(), "x.nii.gz", db=db)
+    assert SE not in db.data.get(svc.RESULTS, {})
+
+
+READING = {"left": {}, "right": {}, "memo": ""}
+
+
+def test_save_reading_checks_series_link_in_db(no_tx_retry):
+    reader = {"uid": "r1", "role": "reviewer", "email": "r@x"}
+    db = _db_with(study("reading", lock="r1"), series_study="9.9.9")
+    with pytest.raises(svc.AIServiceError):
+        svc.save_reading(ST, SE, reader, READING, db=db)
+    assert svc.READINGS not in db.data
+    db.data["series"][SE]["study_uid"] = ST
+    svc.save_reading(ST, SE, reader, READING, db=db)
+    assert ("series", SE) in db.txs[-1].reads
+    assert db.data[svc.READINGS][f"{ST}_{SE}"]["reviewer_uid"] == "r1"
 
 
 def test_has_reading_only_for_that_study():
