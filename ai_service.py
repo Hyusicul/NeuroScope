@@ -325,18 +325,38 @@ def check_save_allowed(study: dict, series: dict, current_study: dict | None, us
         raise PermissionError("분석하는 동안 검사 상태나 담당자가 바뀌어 결과를 저장하지 않았습니다. 다시 확인하세요.")
 
 
+def check_series_link(study_uid: str, series_uid: str, series_doc: dict | None) -> None:
+    """DB에 등록된 시리즈가 실제로 그 검사에 속하는지 (화면에서 넘어온 값만 믿지 않음)."""
+    if series_doc is None:
+        raise AIServiceError("등록된 시리즈가 없습니다.")
+    if str(series_doc.get("study_uid") or "") != str(study_uid):
+        raise AIServiceError("시리즈가 이 검사에 속하지 않습니다.")
+
+
 def save_result(study: dict, series: dict, user: dict, summary: dict, nifti_path: str,
                 image_digest: str | None = None, db=None) -> None:
+    """검사 상태·담당자와 시리즈 관계를 같은 트랜잭션에서 다시 확인하고 결과를 저장한다.
+    확인과 저장 사이에 상태가 바뀌면 Firestore가 트랜잭션을 다시 실행하므로 오래된 확인으로 저장되지 않는다."""
     from firebase_admin import firestore
     db = _db(db)
-    snap = db.collection("studies").document(_check_name(series.get("study_uid"))).get()
-    check_save_allowed(study, series, (snap.to_dict() or {}) if snap.exists else None, user)
-    doc = {**deepcopy(summary), "study_uid": _check_name(series.get("study_uid")),
-           "series_uid": _check_name(series.get("series_uid")), "nifti_path": str(nifti_path),
-           "image_digest": image_digest, "file_count": series.get("file_count"),
+    study_uid, series_uid = _check_name(series.get("study_uid")), _check_name(series.get("series_uid"))
+    study_ref = db.collection("studies").document(study_uid)
+    series_ref = db.collection("series").document(series_uid)
+    ref = db.collection(RESULTS).document(series_uid)
+    doc = {**deepcopy(summary), "study_uid": study_uid, "series_uid": series_uid,
+           "nifti_path": str(nifti_path), "image_digest": image_digest, "file_count": series.get("file_count"),
            "run_by_uid": user["uid"], "run_by_role": user["role"],
            "created_at": firestore.SERVER_TIMESTAMP}
-    db.collection(RESULTS).document(doc["series_uid"]).set(doc)
+
+    @firestore.transactional
+    def commit(tx):
+        snap = study_ref.get(transaction=tx)
+        series_snap = series_ref.get(transaction=tx)
+        check_save_allowed(study, series, (snap.to_dict() or {}) if snap.exists else None, user)
+        check_series_link(study_uid, series_uid, (series_snap.to_dict() or {}) if series_snap.exists else None)
+        tx.set(ref, doc)
+
+    commit(db.transaction())
 
 
 def reading_id(study_uid: str, series_uid: str) -> str:
@@ -349,17 +369,20 @@ def load_reading(study_uid: str, series_uid: str, db=None) -> dict | None:
 
 
 def save_reading(study_uid: str, series_uid: str, user: dict, reading: dict, db=None) -> None:
-    """검사 상태·잠금을 같은 트랜잭션에서 다시 확인하고 저장 (제출 뒤에는 바꿀 수 없음)."""
+    """검사 상태·잠금과 시리즈 관계를 같은 트랜잭션에서 다시 확인하고 저장 (제출 뒤에는 바꿀 수 없음)."""
     from firebase_admin import firestore
     db = _db(db)
     study_ref = db.collection("studies").document(_check_name(study_uid))
+    series_ref = db.collection("series").document(_check_name(series_uid))
     ref = db.collection(READINGS).document(reading_id(study_uid, series_uid))
 
     @firestore.transactional
     def commit(tx):
         snap = study_ref.get(transaction=tx)
+        series_snap = series_ref.get(transaction=tx)
         if not snap.exists:
             raise AIServiceError("등록된 검사가 없습니다.")
+        check_series_link(study_uid, series_uid, (series_snap.to_dict() or {}) if series_snap.exists else None)
         if not can_edit_reading(snap.to_dict() or {}, user):
             raise PermissionError("판독 잠금을 가진 판독의만 '판독 중' 상태에서 입력할 수 있습니다.")
         tx.set(ref, {**reading, "study_uid": study_uid, "series_uid": series_uid,
