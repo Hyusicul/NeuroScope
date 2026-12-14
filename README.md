@@ -13,7 +13,7 @@ MRI 영상은 여러 단면과 검사 기록을 함께 관리해야 하며, 검�
 
 ## 2. 주요 기능 및 구현 상태
 
-2026-12-14 기준 구현 상태입니다. main 병합과 실제 배포·기능 검증을 구분하여 기록합니다.
+2026-12-15 기준 구현 상태입니다. main 병합과 실제 배포·기능 검증을 구분하여 기록합니다.
 
 | 기능 | 내용 | 상태 |
 |---|---|---|
@@ -25,7 +25,7 @@ MRI 영상은 여러 단면과 검사 기록을 함께 관리해야 하며, 검�
 | 처리 기록 | 조건·출력 해시 저장, 동일 조건 재계산 | main 반영 |
 | 검토 이력 | 상태 변경, 제출 원문, 처리 기록, AI 기록 조회 기반 | main 반영 (#25) |
 | AI 분석 | SynthSeg 뇌 구조 분할, MTA·Evans 지표, ADNI 그룹 비교 | main 반영 (#21, #30, #31) |
-| 이전 검사 비교 | 동일 환자의 이전 MRI 해마 위치 비교 | main 반영 (#23) |
+| 이전 검사 비교 | 동일 환자의 이전 MRI 해마 위치 비교 | main 반영 (#23), ADNI 추적 검증 스크립트 (#34) |
 | 추가 권한·속도 개선 | 배정 기준 조회 제한, 저장 트랜잭션, 헤더 캐시, AI 이력 메타데이터 | main 반영 (#27) |
 | 대시보드 | AI 상태·역할별 조회·시리즈 바로가기 | main 반영 (#32) |
 
@@ -184,13 +184,15 @@ AI 실행 기록은 시리즈별 최신 결과이며 전체 재분석 이력을 
 - 16:31: `2b3754c` 배포 후 VM 재부팅, 서비스 자동 시작, Swap 4 GiB 활성화, DICOM 939장 SHA-256 무결성 확인.
 - 동일 공개 MRI의 SSH 직접 추론: 4스레드는 18.952초 후 `std::bad_alloc` 실패, 1스레드는 106.410초에 성공(모델 예측 58초, 분할 NIfTI 및 부피 CSV 생성). SynthSeg 1.0, crop 160, fast 모드 유지.
 - 19:50경: `8f9bbd2` (#30) 배포, `SYNTHSEG_THREADS=1` 설정, DICOM 1,407장 백업 및 SHA-256 무결성 검증, pip check 및 서비스 health 확인.
-- #31·#32 병합 main은 `421c6f1`이며 통합 자동 테스트 완료. 이 문서 작성 시점에는 해당 코드의 서버 재배포와 웹 AI 실행·저장·표시 최종 검증 결과가 아직 기록되지 않았습니다.
+- 23:26 이후: `421c6f129b0cccafa90cd5ec617898eb5f409df8` (#31·#32) JCloud 재배포 완료. DICOM 1,407장 백업 및 SHA-256 무결성 검사 PASS, pip check 정상, NeuroScope·Nginx active, Streamlit health `ok`, `SYNTHSEG_THREADS=1` 유지 확인. 팀원도 외부 사이트에서 #31·#32 반영을 확인했습니다.
+- 이후 #33 문서 갱신 및 #34 오프라인 ADNI 검증 스크립트가 main에 병합되었습니다 (`b5e071b24bc230d2912edc610c731de9acf85a2b` 기준). 웹 실행 코드는 변경되지 않았습니다. 제출 전 최종 GitHub 커밋과 JCloud 실행 SHA를 다시 일치시켜 확인합니다. 웹 AI 실행·저장·표시 최종 검증은 별도 확인이 필요합니다.
 - 실제 추론 최대 메모리·Swap 및 반복 실행 안정성은 별도 측정이 필요합니다.
 
-근거: [JCloud 추론 검증 및 협업 기록](https://github.com/Hyusicul/NeuroScope/issues/10#issuecomment-7695016037), [#30 배포 기록](https://github.com/Hyusicul/NeuroScope/pull/30#issuecomment-7696291961), [#31](https://github.com/Hyusicul/NeuroScope/pull/31), [#32](https://github.com/Hyusicul/NeuroScope/pull/32).
+근거: [JCloud 추론 검증 및 협업 기록](https://github.com/Hyusicul/NeuroScope/issues/10#issuecomment-7695016037), [#30 배포 기록](https://github.com/Hyusicul/NeuroScope/pull/30#issuecomment-7696291961), [#31](https://github.com/Hyusicul/NeuroScope/pull/31), [#32](https://github.com/Hyusicul/NeuroScope/pull/32), [최종 기능 재배포 기록](https://github.com/Hyusicul/NeuroScope/issues/10#issuecomment-7702771120), [외부 사이트 반영 확인](https://github.com/Hyusicul/NeuroScope/pull/34#issuecomment-7703131123).
 
 - 공개 MRI: Zenodo 7213153, CC BY 4.0 (<https://doi.org/10.5281/zenodo.7213153>). 시연용 변형 MRI는 가상 증례이며 실제 환자의 진단 성능 검증에 사용하지 않습니다.
 - ADNI 그룹 비교: AD 30명과 CN 30명의 표본에서 해마 보정 부피 AUC 0.91. 같은 표본에서 도출한 비교 결과이며 독립 검증된 치매 진단 정확도가 아닙니다. MCI 제외, 제한된 장비·연령 범위, 소규모 표본 등의 한계가 있습니다.
+- ADNI 추적 MRI 탐색적 검증 (#34, 송경찬 수행): 총 77쌍 분석 성공(실패 0건 보고). 1년 추적 CN 20쌍의 해마 연간 변화율은 −1.65 ± 2.10%, AD 19쌍은 −3.09 ± 3.02%이며, 변화 표시 구간(좌우 총 24칸)의 평균은 각각 0.5칸과 2.7칸입니다. 3개월 재촬영 CN 15쌍 중 6쌍에서도 변화 표시가 나타났습니다. 단기간 실제 생물학적 변화도 가능하므로 이를 순수 측정 오차로 단정하지 않으며, 변화 표시는 우선 확인 위치 안내일 뿐 확정적 위축 판정이나 질병 진단이 아닙니다. 재현 스크립트: [`scripts/adni_followup.py`](scripts/adni_followup.py), [`scripts/adni_longitudinal.py`](scripts/adni_longitudinal.py). [PR 및 팀원 검증 결과](https://github.com/Hyusicul/NeuroScope/pull/34).
 - SynthSeg 전체 라벨 부피는 실제 두개강 부피의 근사값이며, Evans index 두개 폭도 분할 구조 기반 근사입니다. 수치 하나로 질환을 진단하지 않습니다.
 - ADNI 원본·개인별 결과는 이용 조건에 따라 재배포하지 않습니다. 실제 환자 식별 정보가 포함된 의료영상은 서비스에 등록하지 않습니다. 환자 코드 해시만으로 DICOM 원본의 비식별화가 보장되지 않습니다.
 
@@ -198,20 +200,21 @@ AI 실행 기록은 시리즈별 최신 결과이며 전체 재분석 이력을 
 
 | 담당 | 주요 기여 및 PR |
 |---|---|
-| 박현 (`Hyusicul`) | PACS 웹·인증 (#1, #5), 업무 흐름 (#12), 영상처리 웹 통합 (#16), 이력 조회 (#25), 권한·성능 보완 (#27), JCloud 배포 및 단일 스레드 추론 성공 검증 (#10), 중복 메뉴 정리 (#29), 팀원 코드리뷰·Windows 검증 |
-| 송경찬 (`Song-kyeong-chan`) | SynthSeg (#3), 영상처리·ROI 알고리즘 (#7), MTA·Evans (#9), AI 코드 개선 (#15), 저메모리 설정 (#17), ADNI 비교 (#19), AI 웹 연동 (#21), 이전 검사 비교 (#23), 스레드 설정·로고·가상 증례 (#30), MTA 경고 (#31), 대시보드 AI 상태 (#32), 시연 영상 데이터 등록 및 코드리뷰 |
+| 박현 (`Hyusicul`) | PACS 웹·인증 (#1, #5), 업무 흐름 (#12), 영상처리 웹 통합 (#16), 이력 조회 (#25), 권한·성능 보완 (#27), JCloud 배포 및 단일 스레드 추론 성공 검증 (#10), 중복 메뉴 정리 (#29), 운영 문서 갱신 (#33), 팀원 코드리뷰·Windows 검증 |
+| 송경찬 (`Song-kyeong-chan`) | SynthSeg (#3), 영상처리·ROI 알고리즘 (#7), MTA·Evans (#9), AI 코드 개선 (#15), 저메모리 설정 (#17), ADNI 비교 (#19), AI 웹 연동 (#21), 이전 검사 비교 (#23), 스레드 설정·로고·가상 증례 (#30), MTA 경고 (#31), 대시보드 AI 상태 (#32), ADNI 추적 MRI 검증 (#34), 시연 영상 데이터 등록 및 코드리뷰 |
 
 Issue → 브랜치 → 구현 → 테스트 → PR → 상호 리뷰 → 병합 → 배포 순서로 협업합니다. 생성형 AI 도구를 코드·문서 초안 및 디버깅에 활용했으며, 실제 적용·검토·검증 기록은 PR과 Issue를 참조합니다.
 
 ## 10. 최종 배포 확인
 
-- [x] #31·#32까지 PR 병합
+- [x] #34까지 PR 병합
 - [x] 기능 코드 병합 SHA `421c6f1` 및 통합 테스트 365개 기록
-- [ ] JCloud 실행 SHA 일치 확인
+- [x] #31·#32 기능 배포 SHA `421c6f1` 및 서비스 health 확인
+- [ ] 제출 기준 최종 main SHA와 JCloud 실행 SHA 일치 확인 (#33·#34 및 후속 문서 변경 포함)
 - [ ] 세 역할의 외부 기능과 권한 차단 검증
 - [x] 공개 MRI SSH 직접 추론 성공 및 실행 시간 기록
 - [ ] 웹 AI 추론·Firestore 저장·화면 표시 및 최대 메모리·Swap 측정
-- [x] VM 재부팅 후 기존 DICOM 939장 무결성 및 #30 배포 후 1,407장 무결성 확인
+- [x] VM 재부팅 후 기존 DICOM 939장 무결성 및 #30·#32 배포 후 각각 1,407장 무결성 확인
 - [ ] 최종 배포 후 외부 뷰어 재조회 및 이전 MRI 비교 확인
 - [ ] 인증서 만료, 접근 계정, 시연 영상 및 제출 자료 점검
 
