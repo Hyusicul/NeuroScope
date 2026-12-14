@@ -12,6 +12,7 @@ from firebase_service import (
 from dicom_service import show_upload
 from ai_view import show_ai_analysis
 from workflow_view import show_workflow
+from nav import MENU_KEY, go
 
 st.set_page_config(
     page_title="NeuroScope",
@@ -244,13 +245,6 @@ user = require_login()
 # 사이드바
 # ==========================================
 
-MENU_KEY = "nav_menu"
-
-
-def go_dashboard():
-    st.session_state[MENU_KEY] = "대시보드"
-
-
 with st.sidebar:
 
     # 로고를 누르면 대시보드로 이동한다. 링크(새로고침)를 쓰면 로그인 세션이 풀리므로
@@ -260,7 +254,8 @@ with st.sidebar:
         key="brand_home",
         type="tertiary",
         help="대시보드로 이동",
-        on_click=go_dashboard
+        on_click=go,
+        args=("대시보드",)
     )
 
     st.markdown("""

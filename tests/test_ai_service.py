@@ -357,3 +357,51 @@ def test_has_reading_only_for_that_study():
     db = _FakeDB({svc.READINGS: {f"{ST}_{SE}": {"study_uid": ST}}})
     assert svc.has_reading(ST, db=db)
     assert not svc.has_reading("1.2.3.9", db=db)
+
+
+# ---------- 대시보드 AI 진행 상태 ----------
+
+class _TS:
+    def __init__(self, t):
+        self.t = t
+
+    def timestamp(self):
+        return self.t
+
+
+def _overview_catalog():
+    studies = [{**study("assigned"), "study_uid": "s1", "study_date": "20261210"},          # 미실행·실행 가능
+               {**study("submitted"), "study_uid": "s2", "study_date": "20231210"},         # 완료 (오래됨)
+               {**study("reading"), "study_uid": "s3"},                                     # 완료 (최근)
+               {**study("completed"), "study_uid": "s4"},                                   # 미실행·실행 불가
+               {**study("assigned", assignee="r2"), "study_uid": "s5"},                     # 다른 판독의
+               {**study("assigned"), "study_uid": "s6"}]                                    # 실패
+    series = [{"series_uid": f"x{i}", "study_uid": f"s{i}", "patient_id": f"MRI-{i}", "modality": "MR"}
+              for i in range(1, 7)]
+    series.append({"series_uid": "ct", "study_uid": "s1", "patient_id": "MRI-1", "modality": "CT"})
+    results = {"x2": {"status": "success", "created_at": _TS(100), "volumes_ml": {"a": 1.0}},
+               "x3": {"status": "success", "created_at": _TS(200)},
+               "x6": {"status": "error", "message": "bad_alloc"}}
+    return studies, series, results
+
+
+def test_ai_overview_manager_sees_all_states_in_order():
+    rows = svc.ai_overview(*_overview_catalog(), MANAGER)
+    # 실행 가능(미실행·실패) → 완료(최근 순) → 실행 불가
+    assert [r["series_uid"] for r in rows] == ["x6", "x1", "x5", "x3", "x2", "x4"]
+    by = {r["series_uid"]: r for r in rows}
+    assert by["x3"]["ai_state"] == "완료" and by["x3"]["runnable"] is False
+    assert by["x6"]["ai_state"] == "실패" and by["x6"]["runnable"] is True
+    assert by["x1"]["ai_state"] == "미실행" and by["x1"]["runnable"] is True
+    assert by["x4"]["runnable"] is False                      # 판독 완료 상태는 실행 불가
+    assert "ct" not in by                                     # MR만
+
+
+def test_ai_overview_hides_numbers_and_scopes_users():
+    rows = svc.ai_overview(*_overview_catalog(), MANAGER)
+    allowed = {"series_uid", "study_uid", "patient_id", "study_date", "workflow_status", "ai_state",
+               "runnable", "analyzed_at"}
+    assert all(set(r) == allowed for r in rows)              # 정량 값·경로가 새지 않는다
+    mine = {r["series_uid"] for r in svc.ai_overview(*_overview_catalog(), REVIEWER)}
+    assert "x5" not in mine and mine == {"x1", "x2", "x3", "x4", "x6"}
+    assert svc.ai_overview(*_overview_catalog(), {"uid": "g1", "role": "registrar"}) == []
