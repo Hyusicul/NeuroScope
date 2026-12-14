@@ -143,3 +143,56 @@ def test_bad_fast_rejected(tmp_path, monkeypatch, value):
     (tmp_path / "t1.nii.gz").write_bytes(b"")
     with pytest.raises(SynthSegError, match="SYNTHSEG_FAST"):
         run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")
+
+
+def test_threads_default_4(tmp_path, monkeypatch):
+    monkeypatch.delenv("SYNTHSEG_THREADS", raising=False)
+    cmd = _capture_cmd(tmp_path, monkeypatch)
+    assert cmd[cmd.index("--threads") + 1] == "4"
+
+
+def test_threads_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYNTHSEG_THREADS", " 1 ")
+    cmd = _capture_cmd(tmp_path, monkeypatch)
+    assert cmd[cmd.index("--threads") + 1] == "1"
+
+
+def test_threads_argument_overrides_env(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("SYNTHSEG_THREADS", "1")
+    (tmp_path / "SynthSeg").mkdir()
+    (tmp_path / "python").write_text("")
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    monkeypatch.setenv("SYNTHSEG_DIR", str(tmp_path / "SynthSeg"))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(tmp_path / "python"))
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 1, "", "fail")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(SynthSegError):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out", threads=2)
+    assert seen["cmd"][seen["cmd"].index("--threads") + 1] == "2"
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "17", "-1", "1.5", ""])
+def test_bad_threads_env_rejected(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("SYNTHSEG_THREADS", value)
+    monkeypatch.setenv("SYNTHSEG_DIR", str(tmp_path))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(tmp_path))
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    with pytest.raises(SynthSegError, match="SYNTHSEG_THREADS"):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out")
+
+
+@pytest.mark.parametrize("value", [0, 17, True, 2.0])
+def test_bad_threads_argument_rejected(tmp_path, monkeypatch, value):
+    monkeypatch.delenv("SYNTHSEG_THREADS", raising=False)
+    monkeypatch.setenv("SYNTHSEG_DIR", str(tmp_path))
+    monkeypatch.setenv("SYNTHSEG_PYTHON", str(tmp_path))
+    (tmp_path / "t1.nii.gz").write_bytes(b"")
+    with pytest.raises(SynthSegError, match="threads"):
+        run_synthseg(tmp_path / "t1.nii.gz", tmp_path / "out", threads=value)

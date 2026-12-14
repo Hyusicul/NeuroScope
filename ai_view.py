@@ -66,7 +66,7 @@ def _run_analysis(study, series, user, digest):
     try:
         # 서버 메모리(4 GB)에서 SynthSeg가 동시에 두 개 돌지 않게 한 번에 하나만 실행
         # 결과 저장까지 잠금 안에서 끝내야, 다음 분석이 같은 시리즈 파일을 덮어쓰는 중에 저장되지 않는다
-        with exclusive(ANALYSIS_LOCK), st.spinner("AI 분석 중입니다 (1분 정도 걸립니다)..."):
+        with exclusive(ANALYSIS_LOCK), st.spinner("AI 분석 중입니다 (서버에서 2분 정도 걸립니다)..."):
             result = analyze_dicom(series_directory(series), out_dir)
             summary = svc.summarize_result(result)
             svc.save_result(study, series, user, summary, result.get("nifti_path", ""), image_digest=digest)
