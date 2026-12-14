@@ -312,6 +312,47 @@ def load_result(series_uid: str, db=None) -> dict | None:
     return snap.to_dict() if snap.exists else None
 
 
+def load_results(db=None) -> dict[str, dict]:
+    """저장된 AI 결과 전체 (문서 ID = series_uid). 교육용 작은 작업 공간이라 한 번에 읽는다."""
+    return {d.id: (d.to_dict() or {}) for d in _db(db).collection(RESULTS).stream()}
+
+
+AI_STATE_ORDER = {"완료": 0, "실패": 1, "미실행": 2}
+
+
+def ai_overview(studies: list[dict], series_list: list[dict], results: dict[str, dict], user: dict) -> list[dict]:
+    """대시보드용 MR 시리즈별 AI 진행 상태 (완료·실패·미실행).
+
+    판독 전 비공개 규칙 때문에 정량 값은 넣지 않는다. 판독의는 배정된 검사만, 등록 담당은 빈 목록.
+    순서: 지금 실행할 수 있는 미실행·실패 → 완료 (최근 분석 순) → 실행할 수 없는 나머지.
+    """
+    if user.get("role") not in ("reviewer", "manager"):
+        return []
+    by_study = {s.get("study_uid"): s for s in studies}
+    rows = []
+    for s in series_list:
+        study = by_study.get(s.get("study_uid"))
+        if study is None or str(s.get("modality", "MR")).upper() != "MR":
+            continue
+        if user["role"] == "reviewer" and not _is_assignee(study, user):
+            continue
+        r = results.get(s.get("series_uid"))
+        state = "미실행" if r is None else ("완료" if r.get("status") == "success" else "실패")
+        at = (r or {}).get("created_at")
+        rows.append({
+            "series_uid": s.get("series_uid"), "study_uid": s.get("study_uid"),
+            "patient_id": s.get("patient_id", ""), "study_date": study.get("study_date", ""),
+            "workflow_status": workflow_of(study)["status"], "ai_state": state,
+            "runnable": state != "완료" and can_run(study, user),
+            "analyzed_at": at.timestamp() if hasattr(at, "timestamp") else None,
+        })
+    def order(x):
+        group = 0 if x["runnable"] else (1 if x["ai_state"] == "완료" else 2)
+        return group, -(x["analyzed_at"] or 0), AI_STATE_ORDER[x["ai_state"]]
+    rows.sort(key=order)
+    return rows
+
+
 def check_save_allowed(study: dict, series: dict, current_study: dict | None, user: dict) -> None:
     """분석 결과를 저장해도 되는지 (순수 함수).
 

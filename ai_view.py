@@ -8,6 +8,7 @@ import streamlit as st
 
 import ai_service as svc
 from firebase_service import require_role
+from nav import AI_SERIES_KEY
 from pacs_viewer import catalog_or_error, ordered_headers, series_directory, series_label
 
 ROOT = Path(__file__).resolve().parent
@@ -312,7 +313,9 @@ def show_ai_analysis(user):
         st.info("볼 수 있는 MRI 시리즈가 없습니다. 판독의는 배정된 검사만 보입니다.")
         return
     choices = {s["series_uid"]: s for s in mr}
-    uid = st.selectbox("MRI 시리즈", list(choices), key="ai_series",
+    if st.session_state.get(AI_SERIES_KEY) not in choices:  # 대시보드에서 넘어온 값이 권한 밖이면 버린다
+        st.session_state.pop(AI_SERIES_KEY, None)
+    uid = st.selectbox("MRI 시리즈", list(choices), key=AI_SERIES_KEY,
                        format_func=lambda u: f"{series_label(choices[u])} · "
                        f"{STATUS_LABELS.get(svc.workflow_of(studies[choices[u]['study_uid']])['status'])}")
     series = choices[uid]

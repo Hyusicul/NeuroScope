@@ -15,6 +15,9 @@ from firebase_service import get_db
 from access_service import scoped_catalog, registered_series
 from ai.viewer_panel import show_processing_panel
 from processing_view import show_processing_history
+import ai_service
+from nav import AI_SERIES_KEY, go
+from workflow_service import STATUS_LABELS
 
 ROOT = Path(__file__).resolve().parent
 
@@ -79,7 +82,7 @@ def show_dashboard(user):
     c.metric('등록 시리즈', len(series))
     d.metric('등록 영상', sum(int(s.get('file_count', 0) or 0) for s in series))
     st.divider()
-    left, right = st.columns([2, 1])
+    left, right = st.columns([5, 3])
     with left:
         st.subheader('최근 등록 영상')
         if series:
@@ -89,14 +92,51 @@ def show_dashboard(user):
             st.markdown('<div class="empty-panel"><div class="empty-icon">▣</div>등록된 의료영상이 없습니다.</div>', unsafe_allow_html=True)
     with right:
         st.subheader('최근 AI 분석')
-        st.markdown('<div class="empty-panel"><div class="empty-icon">◎</div>AI 분석 기능 연동 예정</div>', unsafe_allow_html=True)
+        show_ai_overview(user, studies, series)
     st.divider()
     st.subheader('주요 서비스 기능')
     for col, title, text in zip(st.columns(3),
             ['의료영상 관리', 'MRI 뷰어', 'AI 정량 분석'],
-            ['DICOM 등록 및 환자·검사 검색', '단면 조회 및 밝기·대비 조절', '뇌 구조 분할 및 부피 측정 (연동 예정)']):
+            ['DICOM 등록 및 환자·검사 검색', '단면 조회 및 밝기·대비 조절', '뇌 구조 분할 및 부피 측정']):
         with col:
             st.markdown(f'<div class="feature-card"><h3>{title}</h3><p>{text}</p></div>', unsafe_allow_html=True)
+
+
+AI_STATE_BADGE = {'완료': '🟢 완료', '실패': '🔴 실패', '미실행': '⚪ 미실행'}
+
+
+def show_ai_overview(user, studies, series):
+    """검사별 AI 진행 상태와 AI 분석 화면 바로가기. 정량 값은 보여 주지 않는다 (판독 전 비공개)."""
+    if user.get('role') not in ('reviewer', 'manager'):
+        st.markdown('<div class="empty-panel"><div class="empty-icon">◎</div>'
+                    'AI 분석은 판독의·관리자 메뉴에서 실행합니다.</div>', unsafe_allow_html=True)
+        return
+    try:
+        rows = ai_service.ai_overview(studies, series, ai_service.load_results(), user)
+    except Exception as exc:
+        st.error(f'AI 분석 기록 조회 실패: {type(exc).__name__}')
+        return
+    if not rows:
+        st.markdown('<div class="empty-panel"><div class="empty-icon">◎</div>'
+                    '볼 수 있는 MRI 검사가 없습니다.</div>', unsafe_allow_html=True)
+        return
+    count = {k: sum(r['ai_state'] == k for r in rows) for k in AI_STATE_BADGE}
+    st.caption(f"완료 {count['완료']} · 미실행 {count['미실행']} · 실패 {count['실패']} "
+               "· 결과 수치는 판독 제출 뒤 AI 분석 화면에서 공개")
+    with st.container(height=330):
+        for r in rows:
+            text, action = st.columns([3, 2], vertical_alignment='center')
+            text.markdown(f"**{r['patient_id'][:12]}** · {format_date(r['study_date'])}  \n"
+                          f"{AI_STATE_BADGE[r['ai_state']]} · {STATUS_LABELS.get(r['workflow_status'], r['workflow_status'])}")
+            uid = r['series_uid']
+            if r['runnable']:
+                action.button('실행하러 가기', key=f'ai_go_{uid}', type='primary', width='stretch',
+                              on_click=go, args=('AI 분석',), kwargs={AI_SERIES_KEY: uid})
+            elif r['ai_state'] == '완료':
+                action.button('열기', key=f'ai_open_{uid}', width='stretch',
+                              on_click=go, args=('AI 분석',), kwargs={AI_SERIES_KEY: uid})
+            else:
+                action.caption('지금 상태에선 실행 불가')
 
 
 def show_patients(user):

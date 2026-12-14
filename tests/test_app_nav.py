@@ -8,6 +8,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+import pacs_viewer as _pv  # noqa: E402  (픽스처가 가짜로 바꾸기 전에 실제 함수를 잡아 둔다)
+
+REAL_DASHBOARD = _pv.show_dashboard
+
 
 @pytest.fixture
 def app(monkeypatch):
@@ -59,3 +63,26 @@ def test_menu_resets_when_role_has_no_such_menu(app):
     assert not at.exception
     assert at.sidebar.radio[0].value == "대시보드"
     assert _page(at) == ["PAGE:대시보드"]
+
+
+def test_dashboard_shortcut_opens_ai_with_series(monkeypatch, app):
+    """대시보드 '실행하러 가기' → AI 분석 메뉴, 그 시리즈가 선택된 상태."""
+    import streamlit as st
+    import ai_service
+    import ai_view
+    import pacs_viewer
+
+    studies = [{"study_uid": "s1", "study_date": "20261210",
+                "workflow": {"status": "assigned", "assignee_uid": "r1"}}]
+    series = [{"series_uid": "x1", "study_uid": "s1", "patient_id": "MRI-abc", "modality": "MR"}]
+    monkeypatch.setattr(pacs_viewer, "catalog_or_error", lambda user=None: ([], studies, series))
+    monkeypatch.setattr(ai_service, "load_results", lambda db=None: {})
+    monkeypatch.setattr(pacs_viewer, "show_dashboard", REAL_DASHBOARD)   # 픽스처의 가짜 대신 실제 화면
+    monkeypatch.setattr(ai_view, "show_ai_analysis",
+                        lambda user: st.write(f"PAGE:AI 분석 series={st.session_state.get('ai_series')}"))
+    at = app.run()
+    assert not at.exception
+    assert not any("연동 예정" in str(m.value) for m in at.markdown)
+    at.button(key="ai_go_x1").click().run()
+    assert at.sidebar.radio[0].value == "AI 분석"
+    assert _page(at) == ["PAGE:AI 분석 series=x1"]
