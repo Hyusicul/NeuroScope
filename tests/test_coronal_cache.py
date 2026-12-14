@@ -40,3 +40,14 @@ def test_reanalysis_overwrite_is_not_served_from_cache(tmp_path):
     import os
     os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
     assert not np.array_equal(ai_view.coronal_image(str(p), 10.0), first)
+
+
+def test_longitudinal_compare_cache_keyed_by_mtime(monkeypatch):
+    calls = []
+    import ai.longitudinal as lon
+    monkeypatch.setattr(lon, "compare_scans", lambda *a: calls.append(a) or {"n": len(calls)})
+    ai_view._compare_cached.clear()
+    a = ai_view._compare_cached("p.nii.gz", "c.nii.gz", (1, 1), "20231210", "20261210")
+    b = ai_view._compare_cached("p.nii.gz", "c.nii.gz", (1, 1), "20231210", "20261210")
+    c = ai_view._compare_cached("p.nii.gz", "c.nii.gz", (1, 2), "20231210", "20261210")  # 다시 분석됨
+    assert a == b and len(calls) == 2 and c["n"] == 2

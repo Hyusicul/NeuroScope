@@ -99,6 +99,55 @@ def is_stale(record: dict | None, current_digest: str | None) -> bool:
     return record["image_digest"] != current_digest
 
 
+# ---------- 이전 MRI와 비교 (순수 함수) ----------
+
+# 해마 위축 속도 문헌값 (Barnes 2009 메타분석): 정상 노인 약 1.4%/년, 알츠하이머 약 4.7%/년
+ATROPHY_RATE_REF = {"정상 노인": 1.4, "알츠하이머": 4.7}
+
+
+def can_view_prior(current: dict, prior: dict, user: dict) -> bool:
+    """이전 검사를 비교용으로 열람해도 되는지 (#23 리뷰 조건).
+
+    - 현재 검사의 manager 또는 배정된 판독의만
+    - 같은 환자(익명 환자 코드가 비어 있지 않고 같음)의, 현재 검사보다 이른 다른 검사만
+    - 열람만 허용한다. 이전 검사의 판독 입력·AI 결과·상태는 이 화면에서 바꾸지 않는다 (저장 함수는
+      모두 그 검사 자체의 권한을 따로 확인한다).
+    """
+    if not user.get("uid") or not (user.get("role") == "manager" or _is_assignee(current, user)):
+        return False
+    pid, now, then = current.get("patient_id"), str(current.get("study_date") or ""), str(prior.get("study_date") or "")
+    if not pid or prior.get("patient_id") != pid or not prior.get("_id") or prior.get("_id") == current.get("_id"):
+        return False
+    return len(now) == len(then) == 8 and now.isdigit() and then.isdigit() and then < now
+
+
+def prior_series(study: dict, studies: dict, series_list: list, user: dict) -> list[dict]:
+    """열람이 허용된 같은 환자의 이전 MRI 시리즈. 최근 검사부터."""
+    out = []
+    for s in series_list:
+        other = studies.get(s.get("study_uid"))
+        if not other or str(s.get("modality", "MR")).upper() != "MR" or not can_view_prior(study, other, user):
+            continue
+        out.append({**s, "study_date": str(other["study_date"])})
+    return sorted(out, key=lambda s: s["study_date"], reverse=True)
+
+
+def change_bins(comparison: dict, visible: bool) -> list[dict]:
+    """화면에 보낼 구간 목록. 판독 제출 전(visible=False)에는 '어디가 달라졌는지'만 주고
+    변화량 숫자는 빼서, 위치 안내는 하되 판단 값으로 판독의를 끌고 가지 않게 한다."""
+    rows = []
+    for side, label in (("right", "오른쪽"), ("left", "왼쪽")):
+        for b in comparison[side]["bins"]:
+            row = {"side": side, "side_label": label, "bin": b["bin"], "region": b["region"],
+                   "position_pct": b["position_pct"], "flagged": b["flagged"],
+                   "prior_y_mm": b["prior_y_mm"], "current_y_mm": b["current_y_mm"]}
+            if visible:
+                row.update(hippo_change_pct=b["hippo_change_pct"], horn_change_ml=b["horn_change_ml"],
+                           reasons=b["reasons"])
+            rows.append(row)
+    return rows
+
+
 # ---------- 판독 입력 (순수 함수) ----------
 
 def parse_dicom_age(value) -> int | None:

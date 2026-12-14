@@ -156,17 +156,143 @@ def _show_ai(result, reading):
     v, p = result.get("volumes_ml") or {}, result.get("volumes_pct") or {}
     c = st.columns(3)
     c[0].metric("해마 (좌+우)", f"{v.get('hippocampus_left', 0) + v.get('hippocampus_right', 0):.2f} mL",
-                f"머리 대비 {p.get('hippocampus_total', 0):.2f}%", delta_color="off")
+                f"머리 대비 {p.get('hippocampus_total', 0):.2f}%", delta_color="off", delta_arrow="off")
     ratio = svc.mean_mta_ratio(result)
     c[1].metric("측두각/해마 비율", "—" if ratio is None else f"{ratio:.2f}",
-                "ADNI 정상 0.28 · 치매 0.55", delta_color="off")
+                "ADNI 정상 0.28 · 치매 0.55", delta_color="off", delta_arrow="off")
     ev = result.get("evans") or {}
     c[2].metric("Evans index", "—" if not ev.get("available") else f"{ev['evans_index']:.3f}",
-                "기준 0.3", delta_color="off")
+                "기준 0.3", delta_color="off", delta_arrow="off")
     if ev.get("interpretation"):
         st.caption(ev["interpretation"])
     st.caption("참고값은 ADNI 70~85세 AD·CN 각 30명의 그룹 평균입니다. 진단 기준이 아니며 최종 판단은 판독의가 합니다. "
                f"분석: {result.get('model')} · {result.get('inference_time_sec')}초")
+
+
+def _seg_path(series_uid: str) -> Path:
+    return ROOT / "data" / "ai" / series_uid / f"{series_uid}_synthseg.nii.gz"
+
+
+@st.cache_data(max_entries=16, show_spinner=False)
+def _compare_cached(prior_seg: str, current_seg: str, mtimes: tuple, prior_date: str, current_date: str):
+    # mtimes는 캐시 키로만 쓴다 (다시 분석해 분할 파일이 바뀌면 새로 계산). 이름이 '_'로 시작하면 키에서 빠짐.
+    from ai.longitudinal import compare_scans
+    return compare_scans(prior_seg, current_seg, prior_date, current_date)
+
+
+def _change_bar(bins, visible, key):
+    """하단 변화 바: 빨간 칸 = 이전 검사보다 달라진 구간. 칸을 누르면 그 위치로 이동."""
+    import plotly.graph_objects as go
+    n = max(b["bin"] for b in bins) + 1
+    fig = go.Figure()
+    for flagged, color in ((False, "#3a4250"), (True, "#e5484d")):
+        pts = [b for b in bins if b["flagged"] == flagged]
+        if not pts:
+            continue
+        hover = [f"{b['side_label']} 해마 {b['region']} (앞에서 {b['position_pct']}%)"
+                 + ("" if not visible or b.get("hippo_change_pct") is None
+                    else f"<br>해마 {b['hippo_change_pct']:+.0f}% · 측두각 {b['horn_change_ml']:+.2f} mL")
+                 for b in pts]
+        fig.add_trace(go.Scatter(
+            x=[b["bin"] for b in pts], y=[b["side_label"] for b in pts], mode="markers",
+            marker={"symbol": "square", "size": 24, "color": color}, hovertext=hover, hoverinfo="text",
+            selected={"marker": {"opacity": 1}}, unselected={"marker": {"opacity": 0.75}},
+            customdata=[[b["side"], b["bin"]] for b in pts], showlegend=False))
+    fig.update_layout(height=150, margin={"l": 10, "r": 10, "t": 10, "b": 30}, clickmode="event+select",
+                      xaxis={"tickvals": [0, n // 2, n - 1], "ticktext": ["머리 (앞)", "몸통", "꼬리 (뒤)"],
+                             "range": [-0.6, n - 0.4], "fixedrange": True, "showgrid": False},
+                      yaxis={"categoryorder": "array", "categoryarray": ["왼쪽", "오른쪽"], "fixedrange": True},
+                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+    event = st.plotly_chart(fig, on_select="rerun", selection_mode="points", key=key, config={"displayModeBar": False})
+    try:
+        pts = event.selection.points
+        return tuple(pts[0]["customdata"]) if pts else None
+    except (AttributeError, KeyError, IndexError, TypeError):
+        return None
+
+
+def _show_longitudinal(study, series, studies, series_list, result, digest, visible, user):
+    """이전 MRI와 비교: 달라진 해마 구간을 바로 찾아가게 한다 (판독 전에는 위치만, 수치는 제출 뒤)."""
+    uid = series["series_uid"]
+    if not result or result.get("status") != "success" or svc.is_stale(result, digest):
+        st.info("현재 검사의 AI 분석이 끝나면 이전 MRI와 비교할 수 있습니다.")
+        return
+    priors = svc.prior_series(study, studies, series_list, user)
+    if not priors:
+        st.info("이 환자의 이전 MRI가 없습니다.")
+        return
+    from pacs_viewer import format_date
+    prior = priors[0] if len(priors) == 1 else st.selectbox(
+        "비교할 이전 검사", priors, key=f"prior_{uid}",
+        format_func=lambda s: f"{format_date(s['study_date'])} · {series_label(s)}")
+    if not svc.can_view_prior(study, studies.get(prior["study_uid"]) or {}, user):   # 선택값도 다시 확인
+        st.error("이 이전 검사를 열람할 권한이 없습니다.")
+        return
+    st.caption("이전 검사는 비교용 읽기 전용입니다. 이전 검사의 판독·AI 결과는 여기서 바꿀 수 없습니다.")
+    try:
+        prior_result = svc.load_result(prior["series_uid"])
+    except Exception as e:  # noqa: BLE001
+        st.error(f"이전 검사 결과 조회 실패: {type(e).__name__}")
+        return
+    if not prior_result or prior_result.get("status") != "success":
+        st.info(f"이전 검사({format_date(prior['study_date'])})의 AI 분석 결과가 없습니다. 이전 검사를 먼저 분석하세요.")
+        return
+    segs = (_seg_path(prior["series_uid"]), _seg_path(uid))
+    if not all(p.exists() for p in segs):
+        st.warning("분할 파일을 찾지 못해 비교할 수 없습니다. 다시 분석하세요.")
+        return
+    try:
+        comp = _compare_cached(str(segs[0]), str(segs[1]), tuple(p.stat().st_mtime for p in segs),
+                               prior["study_date"], str(study.get("study_date") or ""))
+    except Exception as e:  # noqa: BLE001
+        st.error(f"이전 검사 비교 실패: {type(e).__name__}: {e}")
+        return
+
+    bins = svc.change_bins(comp, visible)
+    red = [b for b in bins if b["flagged"]]
+    st.caption(f"이전 검사 {format_date(prior['study_date'])}와 비교 · 해마를 앞(머리)→뒤(꼬리) {comp['n_bins']}구간으로 나눔 · "
+               f"**빨간 칸 {len(red)}개** = 이전보다 해마가 줄었거나 측두각이 넓어진 곳"
+               + ("" if visible else " (변화량 숫자는 판독 제출 뒤 공개)"))
+    clicked = _change_bar(bins, visible, key=f"long_chart_{uid}")
+    state_key, click_key = f"long_sel_{uid}", f"long_click_{uid}"
+    # 막대에서 고른 칸은 다시 그려도 '선택됨'으로 남는다 → 새로 누른 칸일 때만 이동 (버튼 이동을 덮어쓰지 않게)
+    if clicked and clicked != st.session_state.get(click_key):
+        st.session_state[state_key] = clicked
+    st.session_state[click_key] = clicked
+    order = [(b["side"], b["bin"]) for b in red]
+    current = st.session_state.get(state_key) or (order[0] if order else None)
+    if order:
+        c1, c2, _ = st.columns([1, 1, 3])
+        i = order.index(current) if current in order else -1
+        if c1.button("◀ 이전 빨간 칸", key=f"long_prev_{uid}"):
+            current = order[(i - 1) % len(order)]
+        if c2.button("다음 빨간 칸 ▶", key=f"long_next_{uid}"):
+            current = order[(i + 1) % len(order)]
+        st.session_state[state_key] = current
+    if current is None:
+        st.success("이전 검사보다 뚜렷하게 달라진 구간이 없습니다.")
+        current = ("left", comp["n_bins"] // 2)
+    b = next(x for x in bins if (x["side"], x["bin"]) == tuple(current))
+    left, right = st.columns(2)
+    try:
+        left.image(coronal_image(prior_result["nifti_path"], b["prior_y_mm"]), width="stretch",
+                   caption=f"이전 {format_date(prior['study_date'])}")
+        right.image(coronal_image(result["nifti_path"], b["current_y_mm"]), width="stretch",
+                    caption=f"현재 {format_date(study.get('study_date'))}")
+    except (FileNotFoundError, OSError, ValueError, KeyError) as e:
+        st.warning(f"영상을 불러오지 못했습니다: {type(e).__name__}")
+    st.caption(f"{b['side_label']} 해마 {b['region']} (앞에서 {b['position_pct']}%) · 같은 해마 위치의 관상면 "
+               "(영상 왼쪽 = 환자 오른쪽)" + (" · " + ", ".join(b["reasons"]) if visible and b.get("reasons") else ""))
+    if visible:
+        cols = st.columns(2)
+        for col, side, label in ((cols[0], "right", "오른쪽"), (cols[1], "left", "왼쪽")):
+            s = comp[side]
+            rate = s.get("annual_rate_pct")
+            col.metric(f"{label} 해마 변화", "—" if s["hippo_change_pct"] is None else f"{s['hippo_change_pct']:+.1f}%",
+                       "" if rate is None else f"1년당 {rate:+.1f}%", delta_color="off", delta_arrow="off")
+        ref = svc.ATROPHY_RATE_REF
+        st.caption(f"해마 위축 속도 문헌값: 정상 노인 약 {ref['정상 노인']}%/년, 알츠하이머 약 {ref['알츠하이머']}%/년 "
+                   "(Barnes 2009 메타분석). 장비·촬영 조건이 다르면 차이가 커질 수 있습니다.")
 
 
 def show_ai_analysis(user):
@@ -233,7 +359,10 @@ def show_ai_analysis(user):
     else:
         st.error(f"AI 분석 실패: {result.get('message')}")
 
-    st.subheader("② 판독의 입력")
+    st.subheader("② 이전 MRI와 비교")
+    _show_longitudinal(study, series, studies, series_list, result, digest, svc.ai_visible(study, user), user)
+
+    st.subheader("③ 판독의 입력")
     if svc.can_edit_reading(study, user):
         reading = _reading_form(study_uid, series, result, user, _series_age(series), reading, digest)
     elif reading:
@@ -243,7 +372,7 @@ def show_ai_analysis(user):
     else:
         st.info("저장된 판독 입력이 없습니다.")
 
-    st.subheader("③ AI 결과 (교차 확인)")
+    st.subheader("④ AI 결과 (교차 확인)")
     if not svc.ai_visible(study, user):
         st.info("AI 결과는 판독 제출 뒤에 공개됩니다. 먼저 영상을 보고 판단한 뒤 AI와 비교하세요.")
     elif result is None:

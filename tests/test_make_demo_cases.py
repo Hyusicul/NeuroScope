@@ -54,3 +54,30 @@ def test_csf_value_requires_ventricle():
         pass
     else:
         raise AssertionError("뇌실이 없으면 ValueError")
+
+
+def test_focal_shrink_only_one_side_head():
+    vol, lab = _phantom()
+    # 팬텀에서 앞뒤 축은 x(마지막 축)로 두고, 번호가 작은 쪽을 앞으로 본다
+    _, new_lab = m.shrink_hippocampus(vol, lab, 0.7, labels=(17,), head_only=(2, 1))
+    assert np.isin(new_lab, 53).sum() == np.isin(lab, 53).sum()          # 오른쪽은 그대로
+    before = np.argwhere(lab == 17)[:, 2]
+    after = np.argwhere(new_lab == 17)[:, 2]
+    front, back = before.min(), before.max()
+    mid = (front + back) / 2
+    front_before, front_after = (before < mid).sum(), (after < mid).sum()
+    back_before, back_after = (before > mid + 3).sum(), (after > mid + 3).sum()
+    assert front_after < 0.75 * front_before                              # 앞쪽(머리)은 크게 줄고
+    assert abs(back_after - back_before) < 0.1 * back_before              # 뒤쪽은 거의 그대로
+
+
+class _DS:
+    def __init__(self, iop):
+        self.ImageOrientationPatient = iop
+
+
+def test_anterior_axis_from_orientation():
+    # 시상면: 열 방향이 +y(뒤쪽) → 앞뒤 축 2, 앞으로 갈수록 번호 감소
+    assert m.anterior_axis([_DS([0, 1, 0, 0, 0, -1])]) == (2, 1)
+    # 축상면: 행 방향(두 번째 벡터)이 +y → 축 1
+    assert m.anterior_axis([_DS([1, 0, 0, 0, 1, 0])]) == (1, 1)
