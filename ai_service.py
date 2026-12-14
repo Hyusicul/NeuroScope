@@ -187,7 +187,10 @@ def build_reading(left: dict, right: dict, age, checklist: dict, memo: str = "")
         "age": age,
         "mta": {"left": assessment["left"]["score"], "right": assessment["right"]["score"],
                 "consistent": assessment["left"]["consistent"] and assessment["right"]["consistent"],
-                "notes": [n for n in (assessment["left"]["note"], assessment["right"]["note"]) if n],
+                # 좌우 각각 판정한 안내라 어느 쪽인지 붙인다 (양쪽 문구가 같으면 구별이 안 됐다)
+                "notes": [f"환자 {label}: {assessment[side]['note']}"
+                          for side, label in (("right", "오른쪽"), ("left", "왼쪽"))
+                          if assessment[side]["note"]],
                 "cutoff": assessment["cutoff"], "above_cutoff": assessment["above_cutoff"],
                 "asymmetry": assessment["asymmetry"]},
         "nph_checklist": checks,
