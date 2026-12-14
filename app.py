@@ -77,6 +77,24 @@ st.markdown("""
         margin-bottom: 4px;
     }
 
+    /* 로고 버튼: 기존 brand-title과 같은 모양 */
+    .st-key-brand_home button {
+        padding: 0;
+        min-height: 0;
+        justify-content: flex-start;
+    }
+
+    .st-key-brand_home button p {
+        font-size: 26px;
+        font-weight: 800;
+        color: #85C5ED;
+        letter-spacing: -1px;
+    }
+
+    .st-key-brand_home button:hover p {
+        color: #B5DDF5;
+    }
+
     .brand-caption {
         font-size: 12px;
         color: #91A8BD;
@@ -226,10 +244,26 @@ user = require_login()
 # 사이드바
 # ==========================================
 
+MENU_KEY = "nav_menu"
+
+
+def go_dashboard():
+    st.session_state[MENU_KEY] = "대시보드"
+
+
 with st.sidebar:
 
+    # 로고를 누르면 대시보드로 이동한다. 링크(새로고침)를 쓰면 로그인 세션이 풀리므로
+    # 버튼 콜백으로 메뉴 상태만 바꾼다.
+    st.button(
+        "🧠 NeuroScope",
+        key="brand_home",
+        type="tertiary",
+        help="대시보드로 이동",
+        on_click=go_dashboard
+    )
+
     st.markdown("""
-        <div class="brand-title">🧠 NeuroScope</div>
         <div class="brand-caption">
             BRAIN MRI ANALYSIS PACS
         </div>
@@ -278,9 +312,14 @@ with st.sidebar:
 
     menus.insert(2, "검사 업무 관리")
 
+    # 다른 역할로 다시 로그인하면 이전 메뉴가 목록에 없을 수 있다
+    if st.session_state.get(MENU_KEY) not in menus:
+        st.session_state[MENU_KEY] = menus[0]
+
     menu = st.radio(
         "메뉴",
         menus,
+        key=MENU_KEY,
         label_visibility="collapsed"
     )
 

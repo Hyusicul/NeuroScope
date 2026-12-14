@@ -59,6 +59,14 @@ JCloud 최대 사양이 메모리 4 GiB(`student.medium`)라 SynthSeg 기본 설
 - crop은 뇌 가운데 160mm만 분석한다. 해마·뇌실·Evans 측정 부위는 포함되고 뇌 바깥 가장자리만 일부 빠진다.
 - 4.6 GiB도 4 GiB를 넘으므로 **JCloud 서버에 스왑(4~6 GB)을 추가**해야 한다.
 - 메모리가 넉넉한 환경에서 원래 설정으로 돌리려면 `SYNTHSEG_CROP=0`, `SYNTHSEG_FAST=0`.
+- **CPU 스레드 `SYNTHSEG_THREADS`** (1~16, 기본 4). JCloud에서는 **1**로 둔다.
+
+| 환경 (crop 160 + fast) | 스레드 4 | 스레드 1 |
+|---|---|---|
+| 맥 (Apple M4) | 16초, 최대 3.44 GiB | 44초, 최대 3.44 GiB (메모리 같음) |
+| JCloud (Linux, RAM 3.8 GiB + Swap 4 GiB) | 약 19초 만에 `std::bad_alloc`으로 실패 | **성공, 106초** (모델 예측 58초) |
+
+멀티스레드는 스레드마다 작업 공간을 따로 잡아 순간 메모리가 커지는 것으로 추정한다 (Linux TensorFlow의 oneDNN). 맥에서 메모리가 같았다고 서버도 같지 않으므로, 서버 설정은 서버에서 확인한다. 측정: 2026-12-14, Issue #10.
 - 실행 설정은 결과의 `synthseg_settings`에 남는다 (재현용).
 
 ## 4. DICOM → NIfTI 변환 (dcm2niix)

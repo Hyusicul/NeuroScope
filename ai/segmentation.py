@@ -8,9 +8,13 @@ SynthSeg은 오래된 TensorFlow 의존성 때문에 웹 앱과 같은 환경에
 - SYNTHSEG_PYTHON: SynthSeg 전용 환경의 python 실행 파일 경로
 - SYNTHSEG_CROP:   (선택) 분석 영역 크기(mm). 기본 160, 0이면 SynthSeg 기본값(192)
 - SYNTHSEG_FAST:   (선택) 1이면 후처리 일부 생략(--fast). 기본 1. 1/0·true/false·yes/no·on/off 외에는 거절
+- SYNTHSEG_THREADS: (선택) CPU 스레드 수 1~16. 기본 4. run_synthseg(threads=...)로 직접 주면 그 값이 우선
 
 메모리 (샘플 T1 156×256×256, 맥 측정): 기본 설정 최대 8.0 GiB / --crop 160 --fast 4.6 GiB.
 JCloud 최대 사양이 메모리 4 GiB라 crop 160 + fast를 기본으로 한다 (스왑 필요).
+스레드: 맥에서는 4·2·1 모두 최대 메모리가 같았지만, JCloud(Linux, RAM 3.8 GiB)에서는 4개가
+std::bad_alloc으로 실패하고 1개는 성공했다 (106초, 2026-12-14, Issue #10). 스레드마다 작업 공간을
+따로 잡아 순간 메모리가 커지는 것으로 추정한다. 그래서 서버는 SYNTHSEG_THREADS=1로 실행한다.
 기본 설정 대비 해마 부피(CSV) +1.0%/+0.4%, 해마 Dice 0.97, Evans index·MTA 단면 동일 (docs/ai-setup.md).
 """
 from __future__ import annotations
@@ -57,6 +61,8 @@ class SegmentationResult:
 
 DEFAULT_CROP = 160
 DEFAULT_FAST = True
+DEFAULT_THREADS = 4
+MAX_THREADS = 16
 
 
 _FLAG_VALUES = {"1": True, "true": True, "yes": True, "on": True,
@@ -78,6 +84,22 @@ def _setting_from_env() -> tuple[int | None, bool]:
     if fast is None:
         raise SynthSegError(f"SYNTHSEG_FAST는 1/0, true/false, yes/no, on/off 중 하나여야 합니다: {raw_fast!r}")
     return (crop or None), fast
+
+
+def _threads(value: int | None) -> int:
+    """직접 준 값이 있으면 그 값을, 없으면 SYNTHSEG_THREADS(기본 4)를 1~16 정수로 검사해 돌려준다."""
+    if value is None:
+        raw = os.environ.get("SYNTHSEG_THREADS", str(DEFAULT_THREADS)).strip()
+        try:
+            value = int(raw)
+        except ValueError as e:
+            raise SynthSegError(f"SYNTHSEG_THREADS는 정수여야 합니다: {raw!r}") from e
+        source = "SYNTHSEG_THREADS"
+    else:
+        source = "threads"
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_THREADS:
+        raise SynthSegError(f"{source}는 1~{MAX_THREADS} 정수여야 합니다: {value!r}")
+    return value
 
 
 def _env_path(name: str) -> Path:
@@ -103,7 +125,7 @@ def read_volumes_csv(csv_path: str | Path) -> dict[str, float]:
     return volumes
 
 
-def run_synthseg(nifti_path: str | Path, out_dir: str | Path, *, threads: int = 4,
+def run_synthseg(nifti_path: str | Path, out_dir: str | Path, *, threads: int | None = None,
                  v1: bool = True, timeout_sec: int = 900) -> SegmentationResult:
     """NIfTI 한 개를 SynthSeg로 분할하고 분할 영상과 부피를 반환한다."""
     # SynthSeg은 SYNTHSEG_DIR에서 실행되므로 상대 경로는 반드시 절대 경로로 바꾼다
@@ -113,6 +135,7 @@ def run_synthseg(nifti_path: str | Path, out_dir: str | Path, *, threads: int = 
     if not nifti_path.name.endswith((".nii", ".nii.gz")):
         raise SynthSegError(f"NIfTI(.nii/.nii.gz) 파일만 지원합니다: {nifti_path.name}")
 
+    threads = _threads(threads)
     synthseg_dir = _env_path("SYNTHSEG_DIR")
     python = _env_path("SYNTHSEG_PYTHON")
     script = synthseg_dir / "scripts" / "commands" / "SynthSeg_predict.py"
