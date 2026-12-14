@@ -28,6 +28,7 @@ MRI 영상은 여러 단면과 검사 기록을 함께 관리해야 하며, 검�
 | 이전 검사 비교 | 동일 환자의 이전 MRI 해마 위치 비교 | main 반영 (#23), ADNI 추적 검증 스크립트 (#34) |
 | 추가 권한·속도 개선 | 배정 기준 조회 제한, 저장 트랜잭션, 헤더 캐시, AI 이력 메타데이터 | main 반영 (#27) |
 | 대시보드 | AI 상태·역할별 조회·시리즈 바로가기 | main 반영 (#32) |
+| AI 실패 재시도 | 기존 권한과 업무 상태 조건을 유지한 재분석 버튼 | main 반영 (#35) |
 
 ## 3. 시스템 구성
 
@@ -177,6 +178,8 @@ AI 실행 기록은 시리즈별 최신 결과이며 전체 재분석 이력을 
 | #30 Windows | 361 passed, 경고 1개 (21.44초) | `50c7c49` |
 | #31·#32 통합 Windows | 365 passed, 경고 1개 (10.09초) | `8f9bbd2` + `acc495f` + `5bfeb3a`; 병합 main `421c6f1` |
 
+| #35 통합 Windows | 367 passed, 경고 1개 (14.99초) | `ba4dad9` + `0b43ccd`; 병합 main `4dac95b` |
+
 위 자동 테스트는 Windows 개발 환경에서 수행했습니다. 경고 1개는 의도적으로 잘못된 DICOM UID를 입력하는 테스트에서 발생했습니다. 자동 테스트 통과가 임상 정확도 또는 실제 서버 성능 검증을 의미하지는 않습니다.
 
 ### JCloud 검증 기록 (2026-12-14)
@@ -186,6 +189,7 @@ AI 실행 기록은 시리즈별 최신 결과이며 전체 재분석 이력을 
 - 19:50경: `8f9bbd2` (#30) 배포, `SYNTHSEG_THREADS=1` 설정, DICOM 1,407장 백업 및 SHA-256 무결성 검증, pip check 및 서비스 health 확인.
 - 23:26 이후: `421c6f129b0cccafa90cd5ec617898eb5f409df8` (#31·#32) JCloud 재배포 완료. DICOM 1,407장 백업 및 SHA-256 무결성 검사 PASS, pip check 정상, NeuroScope·Nginx active, Streamlit health `ok`, `SYNTHSEG_THREADS=1` 유지 확인. 팀원도 외부 사이트에서 #31·#32 반영을 확인했습니다.
 - 이후 #33 문서 갱신 및 #34 오프라인 ADNI 검증 스크립트가 main에 병합되었습니다 (`b5e071b24bc230d2912edc610c731de9acf85a2b` 기준). 웹 실행 코드는 변경되지 않았습니다. 제출 전 최종 GitHub 커밋과 JCloud 실행 SHA를 다시 일치시켜 확인합니다. 웹 AI 실행·저장·표시 최종 검증은 별도 확인이 필요합니다.
+- 2026-12-15: #35 AI 분석 실패 후 재시도 기능 병합 (`4dac95b972c56071b7c25a80164035c4102ebf3f`), Windows 통합 테스트 367개 통과. [PR #35](https://github.com/Hyusicul/NeuroScope/pull/35) 참조. JCloud 재배포와 실제 실패 검사 재실행 검증은 아직 별도 확인이 필요합니다.
 - 실제 추론 최대 메모리·Swap 및 반복 실행 안정성은 별도 측정이 필요합니다.
 
 근거: [JCloud 추론 검증 및 협업 기록](https://github.com/Hyusicul/NeuroScope/issues/10#issuecomment-7695016037), [#30 배포 기록](https://github.com/Hyusicul/NeuroScope/pull/30#issuecomment-7696291961), [#31](https://github.com/Hyusicul/NeuroScope/pull/31), [#32](https://github.com/Hyusicul/NeuroScope/pull/32), [최종 기능 재배포 기록](https://github.com/Hyusicul/NeuroScope/issues/10#issuecomment-7702771120), [외부 사이트 반영 확인](https://github.com/Hyusicul/NeuroScope/pull/34#issuecomment-7703131123).
@@ -201,13 +205,13 @@ AI 실행 기록은 시리즈별 최신 결과이며 전체 재분석 이력을 
 | 담당 | 주요 기여 및 PR |
 |---|---|
 | 박현 (`Hyusicul`) | PACS 웹·인증 (#1, #5), 업무 흐름 (#12), 영상처리 웹 통합 (#16), 이력 조회 (#25), 권한·성능 보완 (#27), JCloud 배포 및 단일 스레드 추론 성공 검증 (#10), 중복 메뉴 정리 (#29), 운영 문서 갱신 (#33), 팀원 코드리뷰·Windows 검증 |
-| 송경찬 (`Song-kyeong-chan`) | SynthSeg (#3), 영상처리·ROI 알고리즘 (#7), MTA·Evans (#9), AI 코드 개선 (#15), 저메모리 설정 (#17), ADNI 비교 (#19), AI 웹 연동 (#21), 이전 검사 비교 (#23), 스레드 설정·로고·가상 증례 (#30), MTA 경고 (#31), 대시보드 AI 상태 (#32), ADNI 추적 MRI 검증 (#34), 시연 영상 데이터 등록 및 코드리뷰 |
+| 송경찬 (`Song-kyeong-chan`) | SynthSeg (#3), 영상처리·ROI 알고리즘 (#7), MTA·Evans (#9), AI 코드 개선 (#15), 저메모리 설정 (#17), ADNI 비교 (#19), AI 웹 연동 (#21), 이전 검사 비교 (#23), 스레드 설정·로고·가상 증례 (#30), MTA 경고 (#31), 대시보드 AI 상태 (#32), ADNI 추적 MRI 검증 (#34), AI 실패 후 재시도 (#35), 시연 영상 데이터 등록 및 코드리뷰 |
 
 Issue → 브랜치 → 구현 → 테스트 → PR → 상호 리뷰 → 병합 → 배포 순서로 협업합니다. 생성형 AI 도구를 코드·문서 초안 및 디버깅에 활용했으며, 실제 적용·검토·검증 기록은 PR과 Issue를 참조합니다.
 
 ## 10. 최종 배포 확인
 
-- [x] #34까지 PR 병합
+- [x] #35까지 PR 병합 및 Windows 통합 테스트 367개 통과
 - [x] 기능 코드 병합 SHA `421c6f1` 및 통합 테스트 365개 기록
 - [x] #31·#32 기능 배포 SHA `421c6f1` 및 서비스 health 확인
 - [ ] 제출 기준 최종 main SHA와 JCloud 실행 SHA 일치 확인 (#33·#34 및 후속 문서 변경 포함)
