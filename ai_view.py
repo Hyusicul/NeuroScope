@@ -76,6 +76,19 @@ def _run_analysis(study, series, user, digest):
     return summary
 
 
+def _run_button(label, key, study, series, user, digest):
+    if not st.button(label, type="primary", key=key):
+        return
+    try:
+        _run_analysis(study, series, user, digest)
+    except (svc.AIServiceError, PermissionError, ValueError, FileNotFoundError) as e:
+        st.error(str(e))
+    except Exception as e:  # noqa: BLE001
+        st.error(f"AI 분석 실패: {type(e).__name__}")
+    else:
+        st.rerun()
+
+
 def _reading_form(study_uid, series, result, user, age_default, saved, digest):
     st.markdown("**1) 관상면에서 해마 확인** — AI가 해마 몸통을 지나는 단면을 골랐습니다. 숫자는 아직 보여 주지 않습니다.")
     mta = (result or {}).get("mta") or {}
@@ -335,32 +348,20 @@ def show_ai_analysis(user):
     st.subheader("① AI 분석 실행")
     if result is None:
         if svc.can_run(study, user):
-            if st.button("AI 분석 실행", type="primary", key=f"run_{uid}"):
-                try:
-                    result = _run_analysis(study, series, user, digest)
-                except (svc.AIServiceError, PermissionError, ValueError, FileNotFoundError) as e:
-                    st.error(str(e))
-                except Exception as e:  # noqa: BLE001
-                    st.error(f"AI 분석 실패: {type(e).__name__}")
-                else:
-                    st.rerun()
+            _run_button("AI 분석 실행", f"run_{uid}", study, series, user, digest)
         else:
             st.info("점검 완료·배정·판독 중 상태에서 관리자 또는 배정된 판독의가 실행할 수 있습니다.")
     elif svc.is_stale(result, digest):
         st.warning("분석 뒤에 영상이 추가되거나 바뀌었습니다. 지금 결과는 이전 영상 기준이라 다시 분석해야 합니다.")
-        if svc.can_run(study, user) and st.button("다시 분석", type="primary", key=f"rerun_{uid}"):
-            try:
-                _run_analysis(study, series, user, digest)
-            except (svc.AIServiceError, PermissionError, ValueError, FileNotFoundError) as e:
-                st.error(str(e))
-            except Exception as e:  # noqa: BLE001
-                st.error(f"AI 분석 실패: {type(e).__name__}")
-            else:
-                st.rerun()
+        if svc.can_run(study, user):
+            _run_button("다시 분석", f"rerun_{uid}", study, series, user, digest)
     elif result.get("status") == "success":
         st.success("AI 분석이 끝났습니다." + ("" if svc.ai_visible(study, user) else " 결과는 판독 제출 뒤 공개됩니다."))
     else:
         st.error(f"AI 분석 실패: {result.get('message')}")
+        # 실패한 결과만 남으면 대시보드 "실행하러 가기"로 와도 실행할 방법이 없었다
+        if svc.can_run(study, user):
+            _run_button("다시 분석", f"retry_{uid}", study, series, user, digest)
 
     st.subheader("② 이전 MRI와 비교")
     _show_longitudinal(study, series, studies, series_list, result, digest, svc.ai_visible(study, user), user)
