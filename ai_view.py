@@ -134,7 +134,7 @@ def _show_reading(reading):
     m = reading["mta"]
     st.write(f"MTA 제안 점수: 환자 오른쪽 **{m['right']}점**, 왼쪽 **{m['left']}점**"
              + ("" if m["cutoff"] is None else f" · 나이 기준 {m['cutoff']}점 → **{'이상' if m['above_cutoff'] else '정상 범위'}**"))
-    for n in m.get("notes") or []:
+    for n in dict.fromkeys(m.get("notes") or []):  # 이전 저장본은 좌우 문구가 같아 중복될 수 있다
         st.warning(n)
     checked = [svc.NPH_CHECKLIST[k] for k, v in reading["nph_checklist"].items() if v]
     st.write("확인 목록: " + (", ".join(checked) if checked else "해당 없음"))

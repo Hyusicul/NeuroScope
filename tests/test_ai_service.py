@@ -100,6 +100,16 @@ def test_inconsistent_items_flagged():
     assert r["mta"]["consistent"] is False and r["mta"]["notes"]
 
 
+def test_inconsistent_notes_name_each_side():
+    odd = {"choroid_fissure": 2, "temporal_horn": 3, "hippocampal_height": 3}
+    r = svc.build_reading(odd, odd, 78, {})
+    notes = r["mta"]["notes"]
+    assert len(notes) == 2 and len(set(notes)) == 2
+    assert notes[0].startswith("환자 오른쪽: ") and notes[1].startswith("환자 왼쪽: ")
+    only_left = svc.build_reading(odd, ZERO, 78, {})["mta"]["notes"]
+    assert len(only_left) == 1 and only_left[0].startswith("환자 왼쪽: ")
+
+
 def test_summarize_drops_paths_and_rejects_nan():
     res = {"status": "success", "model": "SynthSeg 1.0", "volumes_ml": {"a": 1.0}, "volumes_pct": {},
            "segmentation_path": "/secret/path.nii.gz", "nifti_path": "/x.nii.gz",
