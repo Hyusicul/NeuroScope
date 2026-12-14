@@ -1,6 +1,6 @@
 # JCloud 배포 및 복구 가이드
 
-2026-12-13 작성. 기존 NeuroScope JCloud 인스턴스를 기준으로 정리한 운영 문서입니다. 신규 서버 설치 명령은 필요할 때만 실행합니다. 현재 운영 서버의 데이터·비밀 설정을 초기화하거나 삭제하지 마세요.
+2026-12-14 갱신. 기존 NeuroScope JCloud 인스턴스를 기준으로 정리한 운영 문서입니다. 신규 서버 설치 명령은 필요할 때만 실행합니다. 현재 운영 서버의 데이터·비밀 설정을 초기화하거나 삭제하지 마세요.
 
 ## 1. 운영 환경
 
@@ -12,6 +12,7 @@
 | 웹 Python | `.venv/bin/python` (3.12) |
 | AI Python | `/home/ubuntu/.venv-synthseg/bin/python` (3.11) |
 | AI 모델 | `/home/ubuntu/tools/SynthSeg` |
+| AI 실행 설정 | SynthSeg 1.0, crop 160, fast, `SYNTHSEG_THREADS=1` |
 | Streamlit | `127.0.0.1:8501` |
 | 운영 서비스 | `neuroscope.service`, `nginx.service` |
 | HTTPS | Nginx 443 → JCloud 외부 33206 |
@@ -69,7 +70,7 @@ ls -lh ~/tools/SynthSeg/models/synthseg_1.0.h5
 dcm2niix -h
 ```
 
-기존 폴더가 있다면 clone 또는 환경 재생성 대신 상태를 확인합니다. SynthSeg의 재현 방법과 저메모리 설정은 [AI 가이드](ai-setup.md)를 참조합니다. 4.6 GiB·14초는 팀원의 Apple M4 측정값으로 JCloud의 실측값이 아닙니다.
+기존 폴더가 있다면 clone 또는 환경 재생성 대신 상태를 확인합니다. SynthSeg의 재현 방법과 저메모리 설정은 [AI 가이드](ai-setup.md)를 참조합니다. 4.6 GiB·14초는 팀원의 Apple M4 측정값으로 JCloud의 실측값이 아닙니다. JCloud에서는 동일 공개 MRI의 직접 실행에서 4스레드가 실패하고 1스레드는 106.410초에 성공했습니다. 모델과 crop을 유지하며 서버 스레드 수만 1로 설정합니다.
 
 ### systemd 서비스 예시
 
@@ -89,6 +90,7 @@ WorkingDirectory=/home/ubuntu/NeuroScope
 Environment=PYTHONUNBUFFERED=1
 Environment=SYNTHSEG_DIR=/home/ubuntu/tools/SynthSeg
 Environment=SYNTHSEG_PYTHON=/home/ubuntu/.venv-synthseg/bin/python
+Environment=SYNTHSEG_THREADS=1
 Environment=DCM2NIIX=/usr/bin/dcm2niix
 ExecStart=/home/ubuntu/NeuroScope/.venv/bin/python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501 --server.headless true --browser.gatherUsageStats false
 Restart=on-failure
@@ -103,6 +105,16 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload
 sudo systemctl enable --now neuroscope
 curl -fsS http://127.0.0.1:8501/_stcore/health
+```
+
+기존 서버는 아래 drop-in 방식으로 적용했습니다. 이미 설정된 서버에서는 재설정할 필요가 없습니다. 신규 적용 시 AI 분석을 중단하고 실행합니다.
+
+```bash
+sudo mkdir -p /etc/systemd/system/neuroscope.service.d
+printf '[Service]\nEnvironment=SYNTHSEG_THREADS=1\n' | sudo tee /etc/systemd/system/neuroscope.service.d/synthseg-threads.conf
+sudo systemctl daemon-reload
+sudo systemctl restart neuroscope
+systemctl show neuroscope -p Environment --value | tr ' ' '\n' | grep '^SYNTHSEG_THREADS='
 ```
 
 ### DNS 및 Nginx
@@ -192,15 +204,16 @@ git rev-parse HEAD > "$backup/previous-sha.txt"
 .venv/bin/python -m pip freeze > "$backup/web-packages.txt"
 tar -czf "$backup/data.tar.gz" data
 tar -tzf "$backup/data.tar.gz" >/dev/null
+find data/dicom -type f -exec sha256sum {} + > "$backup/dicom-before.sha256"
+test -s "$backup/dicom-before.sha256"
 printf '%s\n' "$backup"
 ```
 
 백업에 DICOM·AI 파일이 포함되므로 접근 권한을 제한하고 GitHub에 올리지 않습니다. 이 백업은 Firestore 데이터베이스 백업을 대체하지 않습니다. Firebase 자격증명은 별도 보안 백업으로 관리합니다.
 
 ```bash
-git fetch origin
-git switch main
-git merge --ff-only origin/main
+git fetch origin main
+git switch --detach origin/main
 git rev-parse HEAD
 git rev-parse origin/main
 .venv/bin/python -m pip install --no-cache-dir -r requirements.txt
@@ -216,6 +229,8 @@ sudo systemctl start neuroscope
 systemctl is-active neuroscope nginx
 curl -fsS http://127.0.0.1:8501/_stcore/health
 git log -1 --oneline
+sha256sum --quiet -c "$backup/dicom-before.sha256" && echo "DICOM INTEGRITY PASS"
+systemctl show neuroscope -p Environment --value | tr ' ' '\n' | grep '^SYNTHSEG_THREADS='
 ```
 
 외부 브라우저에서 HTTPS 주소에 접속하고 실제 로그인 및 기능을 확인합니다. `active`는 프로세스 상태일 뿐 전체 기능 성공을 뜻하지 않습니다.
@@ -249,6 +264,8 @@ curl -fsS http://127.0.0.1:8501/_stcore/health
 
 필요시 저장한 `web-packages.txt`를 참고해 기존 의존성을 복원합니다. AI 환경과 Nginx, 인증서 설정은 별도 변경하지 않았다면 유지합니다. 원본 손실이 발생한 경우에만 백업을 별도 경로로 풀어 해시 및 Firestore 메타데이터와 비교한 뒤 복구합니다.
 
+AI 분석 도중 서비스가 비정상 종료되면 `data/ai/.analysis.lock`이 남을 수 있습니다. 잠금은 최대 30분 동안 실행을 막을 수 있습니다. 실제 분석이 진행 중인 잠금을 삭제하면 안 됩니다. 팀원 작업 중단을 확인하고 서비스를 정지한 뒤 `pgrep -af '[S]ynthSeg_predict.py'` 등으로 관련 분석 프로세스가 없는지 확인한 경우에만 남은 잠금 파일을 삭제하고 서비스를 시작합니다.
+
 ## 5. 영구 저장 및 최종 시연 검증
 
 서비스 재시작 전후 DICOM 파일의 SHA-256을 비교합니다. 다른 사용자의 업로드를 중단한 상태에서 수행해야 합니다. VM 재부팅 자체의 영속성을 확인하려면 서비스 재시작 검증과 별도로 JCloud 재부팅 후 같은 명령을 실행합니다.
@@ -266,21 +283,21 @@ systemctl is-active neuroscope nginx
 
 파일이 실제로 존재하고 목록이 비어 있지 않은지 확인합니다. `cmp`가 일치하더라도 외부 뷰어에서 재조회해야 완료입니다.
 
-AI 실제 추론은 최종 #21 병합 이후 공개 T1 MRI 한 세트로 시작합니다. 분석 중 별도 SSH 창에서 `free -h`, `vmstat 1`, `top`을 사용하여 메모리·Swap·CPU 변화를 관찰합니다. 동시 실행을 피하고 실제 추론 시간, 성공·실패, 실행 설정, 결과 표시 여부를 기록합니다. 정밀한 최대 메모리 측정이 필요하면 프로세스 트리 또는 cgroup을 포함한 계측을 별도로 수행합니다.
+웹 AI 최종 검증은 공개 T1 MRI 한 세트로 시작합니다. SSH 직접 추론 성공은 확인했으나 웹 실행·저장·표시 검증을 대체하지 않습니다. 분석 중 별도 SSH 창에서 `free -h`, `vmstat 1`, `top`을 사용하여 메모리·Swap·CPU 변화를 관찰합니다. 동시 실행을 피하고 실제 추론 시간, 성공·실패, 실행 설정, 결과 표시 여부를 기록합니다. 정밀한 최대 메모리 측정이 필요하면 프로세스 트리 또는 cgroup을 포함한 계측을 별도로 수행합니다.
 
 | 항목 | 최종 결과 기록 |
 |---|---|
-| main 및 JCloud 실행 SHA | 미기록 |
-| 전체 자동 테스트 | 미기록 |
+| 기능 코드 병합 main / 마지막 확인 JCloud SHA | `421c6f1` / `8f9bbd2` (문서 갱신 시점; 최종 재배포 후 재확인) |
+| 전체 자동 테스트 | Windows #31·#32 통합 365 passed, 경고 1개 (10.09초) |
 | registrar 영상 등록 및 점검 | 미검증 |
 | 배정 reviewer 조회·판독 / 미배정 접근 차단 | 미검증 |
 | manager 배정·확정 | 미검증 |
 | 영상처리 및 ROI 재현 | 미검증 |
-| 공개 MRI AI 추론 시간·메모리·Swap | 미검증 |
+| 공개 MRI AI 추론 시간·메모리·Swap | SSH 직접: 4스레드 실패 18.952초 / 1스레드 성공 106.410초; 웹 실행 및 최대 메모리·Swap 미검증 |
 | 제출 전 AI 수치 비공개 / 제출 후 공개 | 미검증 |
 | 이전 검사 비교 | 미검증 |
 | 검토 이력 및 AI 기록 | 미검증 |
-| 서비스 및 VM 재시작 후 DICOM 동일성 | 미검증 |
+| 서비스 및 VM 재시작 후 DICOM 동일성 | 16:31 VM 재부팅 후 939장 PASS, 19:50 #30 배포 후 1,407장 PASS; 최종 재배포 후 재확인 |
 | 외부 HTTPS·인증서 만료 | 최종 재확인 필요 |
 
 시연용 가상 MRI와 공개 원본 MRI만 사용합니다. ADNI 원본 또는 개인별 결과를 JCloud에 임의 업로드하지 않습니다. 최종 검증 후 [Issue #10](https://github.com/Hyusicul/NeuroScope/issues/10)에 실제 결과를 남깁니다.
