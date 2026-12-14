@@ -36,6 +36,13 @@ CASES = {
                         "desc": "SIMULATED ventricular enlargement (Evans)"},
     "ad_like": {"hippo_shrink": 0.4, "horn_grow_mm": 3, "vent_grow_mm": 5, "age": "080Y",
                 "desc": "SIMULATED hippocampal atrophy + ventricular enlargement"},
+    # 정도·방향이 다른 증례 (환자 목록·판독 연습용)
+    "mild_atrophy": {"hippo_shrink": 0.2, "horn_grow_mm": 1, "vent_grow_mm": 0, "age": "072Y",
+                     "desc": "SIMULATED mild hippocampal atrophy"},
+    "right_atrophy": {"hippo_shrink": 0.5, "horn_grow_mm": 2, "vent_grow_mm": 0, "age": "079Y",
+                      "side": "right", "desc": "SIMULATED right-predominant hippocampal atrophy"},
+    "ventricle_mild": {"hippo_shrink": 0.0, "horn_grow_mm": 0, "vent_grow_mm": 3, "age": "074Y",
+                       "desc": "SIMULATED mild ventricular enlargement"},
     # 같은 환자의 1년 전(기준)·후(추적) 쌍: 이전 검사 비교 시연용. 왼쪽 해마 머리만 위축
     "long_baseline": {"hippo_shrink": 0.0, "horn_grow_mm": 0, "vent_grow_mm": 0, "age": "077Y",
                       "desc": "SIMULATED baseline (no change)", "patient": "DEMO-LONGITUDINAL",
