@@ -72,9 +72,10 @@ def pair_result(comp: dict) -> dict:
 
 
 def annual_total(row: dict) -> float | None:
-    years = row["gap_days"] / 365.25
-    if years < 0.25:
+    """1년 추적 쌍만 1년당 변화율을 계산한다. 3개월 재촬영은 오차 대조군이라 연율로 늘리지 않는다."""
+    if row["kind"] != "1y":
         return None
+    years = row["gap_days"] / 365.25
     return round(((1 + row["hippo_change_pct_total"] / 100) ** (1 / years) - 1) * 100, 2)
 
 
@@ -191,7 +192,9 @@ def main() -> None:
         name = f"{p['case_id']}_{p['kind']}"
         cache = args.work / "pairs" / f"{name}.json"
         if cache.exists():
-            rows.append(json.loads(cache.read_text()))
+            row = json.loads(cache.read_text())
+            row["annual_rate_total"] = annual_total(row)   # 계산 규칙이 바뀌어도 캐시 결과에 다시 적용
+            rows.append(row)
             continue
         tag = f"[{i}/{len(pairs)}] {name}"
         if p["followup_image_id"] not in series:
